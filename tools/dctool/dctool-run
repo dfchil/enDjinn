@@ -46,13 +46,22 @@
 #                       mounted folder into the run folder after the run;
 #                       repeatable. Both happen while the console is held,
 #                       so two clients sharing a folder do not mix files.
+#                       Both take only plain files directly in the folder
+#                       (no folders, no symlinks), refuse a GLOB with "/"
+#                       or "..", or one that matches every name, and list
+#                       what they took in run.txt.
 #   -w, --wait SECS     wait up to SECS seconds in line for the console
 #                       (default $DCTOOL_LOCK_WAIT, else 10800); exit 75 after
 #       --hold          keep the console for all the ELFs instead of going
 #                       back in line before each one
 #       --fast          kos-tool -f (no FIFO delays while uploading)
-#       --video         record the HDMI capture: 1080p 60 fps h264, video.mp4
-#       --stills SECS   one 640x480 HDMI still every SECS seconds
+#       --video         record the HDMI capture at 60 fps, h264, video.mp4
+#       --video-size WxH  scale the video (default 1920x1080, the capture
+#                       box's upscale; the Dreamcast itself sends 640x480)
+#       --video-bitrate RATE  (default 12M; 4M suits 640x480)
+#       --stills SECS   one 640x480 HDMI still every SECS seconds. Not with
+#                       --video, which has the device; cut stills from the
+#                       video afterwards instead (ffmpeg -vf fps=1/SECS).
 #       --audio         record the HDMI capture's sound, every sample, to
 #                       audio.wav (hdmi-audio.swift)
 #       --capture-after REGEX
@@ -70,8 +79,9 @@
 # Environment: DCTOOL_HDMI_VIDEO and DCTOOL_HDMI_AUDIO name the capture
 # devices (default "Live Gamer Ultra 2.1-Video" and "-Audio"); they are
 # opened by name since avfoundation's indices move. DCTOOL_READY_TRIES
-# (default 40) is how many --ready probes, 3 s apart, a run waits for
-# dc-load-ip before it.
+# (default 10) is how many --ready probes, 3 s apart, a run waits for
+# dc-load-ip before it; the run before it already checked that the loader
+# came back.
 #
 # Exit status: 0 when every run ended with kos-tool status 0; otherwise the
 # first run's non-zero status, or:
@@ -102,7 +112,7 @@ fi
 
 local -a o_help o_host o_out o_mount o_stage o_timeout o_wait o_hold o_fast
 local -a o_video o_stills o_audio o_after o_nohdmi o_report o_minfree
-local -a o_clean o_collect
+local -a o_clean o_collect o_vsize o_vrate
 zparseopts -D -E -F -- \
   h=o_help -help=o_help \
   t:=o_host -host:=o_host \
@@ -115,7 +125,8 @@ zparseopts -D -E -F -- \
   -video=o_video -stills:=o_stills -audio=o_audio \
   -capture-after:=o_after -no-hdmi=o_nohdmi \
   -report:=o_report -min-free-kb:=o_minfree \
-  -clean+:=o_clean -collect+:=o_collect || exit 64
+  -clean+:=o_clean -collect+:=o_collect \
+  -video-size:=o_vsize -video-bitrate:=o_vrate || exit 64
 
 if (( $#o_help )); then
   sed -n '2,/^$/s/^# \{0,1\}//p' $0
@@ -134,6 +145,8 @@ local mount=${o_mount[-1]:-}
 local -i timeout=${o_timeout[-1]:-900}
 local -i lock_wait=${o_wait[-1]:-${DCTOOL_LOCK_WAIT:-10800}}
 local -i stills=${o_stills[-1]:-0}
+local video_size=${o_vsize[-1]:-1920x1080} video_rate=${o_vrate[-1]:-12M}
+[[ $video_size == <->x<-> ]] || die "--video-size $video_size: want WIDTHxHEIGHT"
 local -i min_free_kb=${o_minfree[-1]:-1024}
 local after=${o_after[-1]:-}
 local report=${o_report[-1]:-}
@@ -142,6 +155,13 @@ local audio_dev=${DCTOOL_HDMI_AUDIO:-Live Gamer Ultra 2.1-Audio}
 local -a stages=(${o_stage:#(-s|--stage)})
 local -a cleans=(${o_clean:#--clean}) collects=(${o_collect:#--collect})
 (( ! ($#cleans + $#collects) )) || [[ -n $mount ]] || die "--clean and --collect need --mount"
+# The mount may be someone's asset folder: a typo must not reach outside it
+# or empty it.
+local g
+for g in $cleans $collects; do
+  [[ $g == */* || $g == *..* ]] && die "--clean/--collect $g: a name pattern only, without / or .."
+  [[ -z ${g//[*?]/} ]] && die "--clean/--collect $g: matches every file; name the files"
+done
 [[ -z $mount || -d $mount ]] || die "--mount $mount is not a folder"
 for d in $stages; do [[ -d $d ]] || die "--stage $d is not a folder"; done
 
@@ -159,7 +179,9 @@ local arg name elf nm=/opt/toolchains/dc/sh-elf/bin/sh-elf-nm img_end
 for arg in "$@"; do
   if [[ $arg == *=* ]]; then name=${arg%%=*}; elf=${arg#*=}; else elf=$arg; name=${${arg:t}%.elf}; fi
   [[ -f $elf ]] || die "missing $elf" 5
-  if (( min_free_kb )) && [[ -x $nm ]]; then
+  if (( min_free_kb )) && [[ ! -x $nm ]]; then
+    print -u2 "dctool-run: $nm not found; not checking $elf's image size"
+  elif (( min_free_kb )); then
     img_end=$($nm $elf 2>/dev/null | awk '$3 == "_end" {print $1}')
     if [[ -z $img_end ]] || (( 16#$img_end > 16#8d000000 - min_free_kb * 1024 )); then
       die "refusing $elf: _end=0x${img_end:-?} leaves under $min_free_kb KB of RAM" 5
@@ -210,7 +232,7 @@ if (( $#o_audio )) && [[ ! $audio_tool -nt $here/hdmi-audio.swift ]]; then
 fi
 
 local -i run_pid=0 vid_pid=0 stl_pid=0 aud_pid=0 result=0 rc i
-local dir g
+local dir
 
 # Closes the capture devices. Called while the console is still held: the
 # next client may want the devices for its own run.
@@ -261,7 +283,7 @@ start_captures() {
   if (( $#o_video )); then
     ffmpeg -hide_banner -loglevel error -f avfoundation -framerate 60 -video_size 1920x1080 \
       -pixel_format uyvy422 -i "$video_dev:none" -t $(( timeout + 30 )) \
-      -c:v h264_videotoolbox -b:v 12M -y \
+      -vf "scale=${video_size/x/:}" -c:v h264_videotoolbox -b:v $video_rate -y \
       $dir/video.mp4 </dev/null >$dir/ffmpeg-video.log 2>&1 &
     vid_pid=$!
   elif (( stills )); then
@@ -279,11 +301,19 @@ start_captures() {
 
 on_signal() {
   print -u2 "dctool-run: interrupted"
+  stop_captures
   if (( run_pid )); then
     kill -TERM $run_pid 2>/dev/null
-    print -r -- "status: interrupted; the program may still be running on the console" >> $dir/run.txt
+    # Look before handing over, so the next client is not left to find a
+    # busy console without knowing why.
+    if ready 7; then
+      print -r -- "status: interrupted; the loader came back" >> $dir/run.txt
+    else
+      print -r -- "status: interrupted; the program is still running on the console" >> $dir/run.txt
+      print -u2 "dctool-run: the program is still running on $host; the next client will find the loader busy"
+      hang_frame $dir
+    fi
   fi
-  stop_captures
   give_console
   exit 130
 }
@@ -336,7 +366,7 @@ for (( i = 1; i <= $#elfs; i++ )); do
       die "the Mac is in a dark wake; stopping before $name" 6
     fi
   fi
-  if ! ready ${DCTOOL_READY_TRIES:-40}; then
+  if ! ready ${DCTOOL_READY_TRIES:-10}; then
     print -u2 "dctool-run: dc-load-ip on $host is not ready; stopping before $name (no restart)"
     print -r -- "status: loader not ready before the run" >> $dir/run.txt
     hang_frame $dir
@@ -346,7 +376,12 @@ for (( i = 1; i <= $#elfs; i++ )); do
 
   # Files from an earlier run in a shared mount, removed while the console is
   # held so they cannot pass for this run's.
-  for g in $cleans; do rm -rf -- $mount/${~g}(N); done
+  local -a old=()
+  for g in $cleans; do old+=($mount/${~g}(N.)); done
+  if (( $#old )); then
+    rm -f -- $old
+    print -r -- "cleaned: ${(j: :)${old:t}}" >> $dir/run.txt
+  fi
 
   local -a kt=(kos-tool)
   (( $#o_fast )) && kt+=-f
@@ -374,7 +409,7 @@ for (( i = 1; i <= $#elfs; i++ )); do
 
   # This run's files from a shared mount, moved while the console is held.
   local -a got=()
-  for g in $collects; do got+=($mount/${~g}(N)); done
+  for g in $collects; do got+=($mount/${~g}(N.)); done
   if (( $#got )); then
     mv -f -- $got $dir/
     print -r -- "collected: ${(j: :)${got:t}}" >> $dir/run.txt

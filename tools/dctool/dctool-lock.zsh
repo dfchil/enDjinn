@@ -64,6 +64,8 @@ _dctool_take() {
   # Write the label before locking the ticket: writing it later would open
   # the file again and drop this process's lock on it.
   print -r -- "$label" > $ticket
+  # For the queue test only: widen the gap between making and locking.
+  (( ${DCTOOL_TEST_TICKET_GAP:-0} )) && sleep $DCTOOL_TEST_TICKET_GAP
   if ! zsystem flock -t 10 -f tfd $ticket 2>/dev/null; then
     rm -f $ticket
     zsystem flock -u $cfd

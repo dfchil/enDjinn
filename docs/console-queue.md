@@ -138,7 +138,7 @@ sha256 and git commit, the console, times and status) and any captures:
 
 | Option | Capture |
 | --- | --- |
-| `--video` | the HDMI capture, 1080p 60 fps h264, `video.mp4` |
+| `--video` | the HDMI capture, 60 fps h264, `video.mp4`; `--video-size` (default 1920x1080) and `--video-bitrate` (default 12M) |
 | `--stills SECS` | a 640x480 still every SECS seconds, `still_NNN.jpg` |
 | `--audio` | the HDMI capture's sound, every sample, `audio.wav` (through [`hdmi-audio.swift`](../tools/dctool/hdmi-audio.swift)) |
 | `--capture-after REGEX` | start the captures when `console.log` matches REGEX, not at the upload |
@@ -155,6 +155,9 @@ With `--mount`, several clients may share one folder as `/pc`. `--clean GLOB`
 removes matching files from it just before the upload and `--collect GLOB`
 moves matching files from it into the run folder after the run, both while
 the console is held, so one client cannot delete or pick up another's files.
+Both take only plain files directly in the mounted folder, never folders or
+symlinks; they refuse a pattern with `/` or `..`, or one that matches every
+name (`*`), and `run.txt` lists what they removed or moved.
 
 If dc-load-ip does not answer before a run, or does not come back after one,
 `dctool-run` saves one HDMI frame of the screen as `hang.png`, says so and
