@@ -1,0 +1,352 @@
+#!/usr/bin/env zsh
+# dctool-run: runs Dreamcast programs on a shared console, one folder per run.
+#
+#   dctool-run [options] [NAME=]ELF ... [-- program arguments]
+#
+# Program arguments go to kos-tool after "--"; whether the program sees them
+# depends on its loader and KOS (a plain KOS main gets argc 0).
+#
+# For each ELF, in order: wait in line for the console (dctool-lock.zsh),
+# check that dc-load-ip is idle, run the program with kos-tool under a
+# timeout, check that the loader came back, give the console to the next
+# client, and print one summary line. Everything a run leaves goes in its own
+# folder, OUT/NAME-YYYYmmdd-HHMMSS/:
+#
+#   console.log   everything kos-tool printed (the program's output)
+#   run.txt       what ran: ELF, its sha256 and git commit, host, times, status
+#   video.mp4, still_NNN.jpg, audio.wav, hang.png   HDMI captures, if asked for
+#
+# The folder is mounted as /pc on the console unless --mount names another
+# one, so files the program writes to /pc land in it.
+#
+# The console is never restarted, by the loader or the PixelFX. If
+# dc-load-ip does not answer before a run, or does not come back after one,
+# dctool-run takes one HDMI frame (hang.png), says so and stops; a person
+# decides what happens next.
+#
+# It needs only zsh, kos-tool and GNU timeout (Homebrew coreutils' gtimeout),
+# not the rest of enDjinn, so any project can call it from its own checkout.
+#
+# Options:
+#   -t, --host HOST     the console (default $DCTOOL_HOST, else the one in
+#                       enDjinn's environ.local.sh)
+#   -o, --out DIR       where the run folders go (default ./build/hw)
+#   -m, --mount DIR     mount DIR as /pc instead of the run folder
+#   -s, --stage DIR     copy DIR into the run folder before the run (it keeps
+#                       its name: --stage assets/afx gives /pc/afx); repeatable
+#   -T, --timeout SECS  stop a run after SECS seconds (default 900). The
+#                       program should end itself; this is only a backstop.
+#   -w, --wait SECS     wait up to SECS seconds in line for the console
+#                       (default $DCTOOL_LOCK_WAIT, else 10800); exit 75 after
+#       --hold          keep the console for all the ELFs instead of going
+#                       back in line before each one
+#       --fast          kos-tool -f (no FIFO delays while uploading)
+#       --video         record the HDMI capture: 1080p 60 fps h264, video.mp4
+#       --stills SECS   one 640x480 HDMI still every SECS seconds
+#       --audio         record the HDMI capture's sound, every sample, to
+#                       audio.wav (hdmi-audio.swift)
+#       --capture-after REGEX
+#                       start the captures when console.log matches REGEX
+#                       (grep -E), not when the upload starts
+#       --no-hdmi       no hang.png either
+#       --report CMD    run CMD with the run folder as its last argument
+#                       after each run
+#       --min-free-kb N refuse an ELF whose image leaves under N KB of the
+#                       16 MB RAM (default 1024; 0 to skip). Such an image
+#                       dies before KOS prints anything and leaves the
+#                       console without a loader.
+#
+# Environment: DCTOOL_HDMI_VIDEO and DCTOOL_HDMI_AUDIO name the capture
+# devices (default "Live Gamer Ultra 2.1-Video" and "-Audio"); they are
+# opened by name since avfoundation's indices move. DCTOOL_READY_TRIES
+# (default 40) is how many --ready probes, 3 s apart, a run waits for
+# dc-load-ip before it.
+#
+# Exit status: 0 when every run ended with kos-tool status 0; otherwise the
+# first run's non-zero status, or:
+#   3   dc-load-ip was not ready before a run (nothing more was run)
+#   4   dc-load-ip did not come back after a run (nothing more was run)
+#   5   an ELF is missing or its image is too large
+#   6   the Mac is in a dark wake (asleep with the network up); not started
+#   64  bad arguments          69  kos-tool or gtimeout missing
+#   75  the console stayed in use for the whole --wait
+
+emulate -R zsh
+setopt pipe_fail no_unset
+
+# Homebrew's gtimeout and ffmpeg: a shell without them on PATH once made the
+# loader probe fail as if the console were down.
+path=(/opt/homebrew/bin /usr/local/bin $path /opt/toolchains/dc/bin)
+here=${0:A:h}
+source $here/dctool-lock.zsh || exit 70
+
+die() { print -u2 "dctool-run: $1"; exit ${2:-64} }
+
+# Program arguments after --.
+local -a prog_args=()
+if (( ${argv[(I)--]} )); then
+  prog_args=(${argv[${argv[(i)--]}+1,-1]})
+  argv=(${argv[1,${argv[(i)--]}-1]})
+fi
+
+local -a o_help o_host o_out o_mount o_stage o_timeout o_wait o_hold o_fast
+local -a o_video o_stills o_audio o_after o_nohdmi o_report o_minfree
+zparseopts -D -E -F -- \
+  h=o_help -help=o_help \
+  t:=o_host -host:=o_host \
+  o:=o_out -out:=o_out \
+  m:=o_mount -mount:=o_mount \
+  s+:=o_stage -stage+:=o_stage \
+  T:=o_timeout -timeout:=o_timeout \
+  w:=o_wait -wait:=o_wait \
+  -hold=o_hold -fast=o_fast \
+  -video=o_video -stills:=o_stills -audio=o_audio \
+  -capture-after:=o_after -no-hdmi=o_nohdmi \
+  -report:=o_report -min-free-kb:=o_minfree || exit 64
+
+if (( $#o_help )); then
+  sed -n '2,/^$/s/^# \{0,1\}//p' $0
+  exit 0
+fi
+(( $# )) || die "no ELF given (dctool-run --help)"
+
+local host=${o_host[-1]:-${DCTOOL_HOST:-}}
+if [[ -z $host && -r $here/../../environ.local.sh ]]; then
+  host=$(DCTOOL_HOST= ; source $here/../../environ.local.sh >/dev/null 2>&1; print -r -- ${DCTOOL_HOST:-})
+fi
+[[ -n $host ]] || die "no console: set DCTOOL_HOST or pass -t HOST"
+export DCTOOL_HOST=$host
+local out=${o_out[-1]:-$PWD/build/hw}
+local mount=${o_mount[-1]:-}
+local -i timeout=${o_timeout[-1]:-900}
+local -i lock_wait=${o_wait[-1]:-${DCTOOL_LOCK_WAIT:-10800}}
+local -i stills=${o_stills[-1]:-0}
+local -i min_free_kb=${o_minfree[-1]:-1024}
+local after=${o_after[-1]:-}
+local report=${o_report[-1]:-}
+local video_dev=${DCTOOL_HDMI_VIDEO:-Live Gamer Ultra 2.1-Video}
+local audio_dev=${DCTOOL_HDMI_AUDIO:-Live Gamer Ultra 2.1-Audio}
+local -a stages=(${o_stage:#(-s|--stage)})
+[[ -z $mount || -d $mount ]] || die "--mount $mount is not a folder"
+for d in $stages; do [[ -d $d ]] || die "--stage $d is not a folder"; done
+
+# A probe that cannot run would look like a console that is down.
+command -v kos-tool >/dev/null || die "kos-tool is not on PATH" 69
+command -v gtimeout >/dev/null || die "gtimeout is not on PATH (brew install coreutils)" 69
+local want_hdmi=$(( $#o_video || stills || $#o_audio ))
+if (( want_hdmi )); then
+  command -v ffmpeg >/dev/null || die "ffmpeg is not on PATH (needed for --video, --stills, --audio)" 69
+fi
+
+# Check every ELF before touching the console.
+local -a names elfs
+local arg name elf nm=/opt/toolchains/dc/sh-elf/bin/sh-elf-nm img_end
+for arg in "$@"; do
+  if [[ $arg == *=* ]]; then name=${arg%%=*}; elf=${arg#*=}; else elf=$arg; name=${${arg:t}%.elf}; fi
+  [[ -f $elf ]] || die "missing $elf" 5
+  if (( min_free_kb )) && [[ -x $nm ]]; then
+    img_end=$($nm $elf 2>/dev/null | awk '$3 == "_end" {print $1}')
+    if [[ -z $img_end ]] || (( 16#$img_end > 16#8d000000 - min_free_kb * 1024 )); then
+      die "refusing $elf: _end=0x${img_end:-?} leaves under $min_free_kb KB of RAM" 5
+    fi
+  fi
+  names+=$name
+  elfs+=${elf:A}
+done
+
+# Keep the Mac awake for the whole queue: display, idle and system sleep, and
+# "user active", which also ends a dark wake. A Mac that goes back to sleep
+# mid-run stalls kos-tool and gtimeout's clock alike, and leaves the console
+# running without a host.
+caffeinate -dimsu -w $$ &
+
+# A dark wake (the Mac woke for maintenance with the display off) lists no
+# Graphics capability. Declare the user active and look again.
+awake() {
+  local state=$(pmset -g systemstate 2>/dev/null)
+  [[ $state != *Capabilities* || $state == *Graphics* ]]
+}
+if ! awake; then
+  caffeinate -u -t 3
+  awake || die "the Mac is in a dark wake (pmset -g systemstate has no Graphics); not starting" 6
+fi
+
+ready() {  # ready TRIES: dc-load-ip answers --ready within TRIES probes 3 s apart
+  local i
+  for (( i = 0; i < $1; i++ )); do
+    gtimeout 5 kos-tool --ready -t $host >/dev/null 2>&1 && return 0
+    sleep 3
+  done
+  return 1
+}
+
+hang_frame() {  # hang_frame DIR: one HDMI frame of what the console shows
+  (( $#o_nohdmi )) && return 0
+  command -v ffmpeg >/dev/null || return 0
+  gtimeout 20 ffmpeg -hide_banner -loglevel error -f avfoundation -framerate 60 \
+    -video_size 1920x1080 -pixel_format uyvy422 -i "$video_dev:none" -frames:v 1 -y $1/hang.png </dev/null &&
+    print -u2 "dctool-run: the console's screen is in $1/hang.png"
+}
+
+local audio_tool=${XDG_CACHE_HOME:-$HOME/Library/Caches}/enDjinn/dctool-hdmi-audio
+if (( $#o_audio )) && [[ ! $audio_tool -nt $here/hdmi-audio.swift ]]; then
+  mkdir -p ${audio_tool:h}
+  swiftc -O $here/hdmi-audio.swift -o $audio_tool || die "could not build $here/hdmi-audio.swift" 69
+fi
+
+local -i run_pid=0 vid_pid=0 stl_pid=0 aud_pid=0 result=0 rc i
+local dir
+
+stop_captures() {
+  local p
+  # ffmpeg ends its file cleanly on INT; the audio recorder on TERM.
+  for p in $vid_pid $stl_pid; do
+    (( p )) && { kill -INT $p 2>/dev/null; wait $p 2>/dev/null }
+  done
+  if (( aud_pid )); then
+    kill -TERM $aud_pid 2>/dev/null
+    for (( i = 0; i < 10; i++ )); do kill -0 $aud_pid 2>/dev/null || break; sleep 1; done
+    # 2026-11-14 a recorder ignored TERM and INT; it must not outlive the run.
+    kill -KILL $aud_pid 2>/dev/null
+    wait $aud_pid 2>/dev/null
+    # The device has four channels, two of them copies: keep the first pair.
+    [[ -s $dir/audio4.wav ]] && ffmpeg -hide_banner -loglevel error -y -i $dir/audio4.wav \
+      -af "pan=stereo|c0=c0|c1=c1" $dir/audio.wav </dev/null && rm -f $dir/audio4.wav
+  fi
+  vid_pid=0 stl_pid=0 aud_pid=0
+}
+
+start_captures() {
+  if [[ -n $after ]]; then
+    until grep -Eq -- "$after" $dir/console.log 2>/dev/null || ! kill -0 $run_pid 2>/dev/null; do
+      sleep 0.2
+    done
+  fi
+  if (( $#o_video )); then
+    ffmpeg -hide_banner -loglevel error -f avfoundation -framerate 60 -video_size 1920x1080 \
+      -pixel_format uyvy422 -i "$video_dev:none" -t $(( timeout + 30 )) \
+      -c:v h264_videotoolbox -b:v 12M -y \
+      $dir/video.mp4 </dev/null >$dir/ffmpeg-video.log 2>&1 &
+    vid_pid=$!
+  elif (( stills )); then
+    # One device at a time: stills only without --video.
+    ffmpeg -hide_banner -loglevel error -f avfoundation -framerate 60 -video_size 1920x1080 \
+      -pixel_format uyvy422 -i "$video_dev:none" -vf "fps=1/$stills,scale=640:480" \
+      $dir/still_%03d.jpg </dev/null >$dir/ffmpeg-stills.log 2>&1 &
+    stl_pid=$!
+  fi
+  if (( $#o_audio )); then
+    $audio_tool $dir/audio4.wav "$audio_dev" 2>$dir/audio.log &
+    aud_pid=$!
+  fi
+}
+
+on_signal() {
+  print -u2 "dctool-run: interrupted"
+  (( run_pid )) && kill -TERM $run_pid 2>/dev/null
+  stop_captures
+  give_console
+  exit 130
+}
+trap on_signal INT TERM HUP
+
+# git commit of the ELF's checkout, with -dirty when it has changes.
+commit_of() {
+  local d=${1:h}
+  git -C $d rev-parse --is-inside-work-tree >/dev/null 2>&1 || { print -r -- "(not in git)"; return 0 }
+  print -r -- "$(git -C $d rev-parse --short HEAD)$(git -C $d diff --quiet HEAD 2>/dev/null || print -n -- -dirty)"
+}
+
+# A caller that already holds the console (dctool_lock in its shell) keeps
+# it: then dctool-run neither queues nor lets go.
+local caller_holds=${DCTOOL_LOCK_HELD:+1}
+take_console() {
+  [[ -n $caller_holds || -n ${DCTOOL_LOCK_HELD:-} ]] && return 0
+  DCTOOL_LOCK_LABEL="dctool-run $name ($elf)" DCTOOL_LOCK_WAIT=$lock_wait dctool_lock
+}
+give_console() {
+  [[ -n $caller_holds ]] || dctool_unlock
+}
+
+for (( i = 1; i <= $#elfs; i++ )); do
+  name=$names[i] elf=$elfs[i]
+  dir=$out/$name-$(date +%Y%m%d-%H%M%S)
+  [[ -e $dir ]] && dir=$dir-$i
+  mkdir -p $dir || die "cannot create $dir" 73
+  for d in $stages; do cp -Rc $d $dir/ 2>/dev/null || cp -R $d $dir/; done
+  {
+    print -r -- "name: $name"
+    print -r -- "elf: $elf"
+    print -r -- "sha256: $(shasum -a 256 $elf | cut -d' ' -f1)"
+    print -r -- "commit: $(commit_of $elf || true)"
+    print -r -- "host: $host"
+    print -r -- "mount: ${mount:-$dir}"
+    (( $#prog_args )) && print -r -- "args: $prog_args"
+    print -r -- "queued: $(date '+%Y-%m-%d %H:%M:%S')"
+  } > $dir/run.txt
+
+  take_console || {
+    rc=$?
+    print -r -- "status: console still in use after $lock_wait s" >> $dir/run.txt
+    exit $rc
+  }
+  if ! awake; then
+    caffeinate -u -t 3
+    if ! awake; then
+      give_console
+      die "the Mac is in a dark wake; stopping before $name" 6
+    fi
+  fi
+  if ! ready ${DCTOOL_READY_TRIES:-40}; then
+    print -u2 "dctool-run: dc-load-ip on $host is not ready; stopping before $name (no restart)"
+    print -r -- "status: loader not ready before the run" >> $dir/run.txt
+    hang_frame $dir
+    give_console
+    exit 3
+  fi
+
+  local -a kt=(kos-tool)
+  (( $#o_fast )) && kt+=-f
+  kt+=(-t $host -m ${mount:-$dir} -x $elf)
+  (( $#prog_args )) && kt+=(-- $prog_args)
+  local -i started=$SECONDS
+  print -r -- "started: $(date '+%Y-%m-%d %H:%M:%S')" >> $dir/run.txt
+  if [[ -z $after ]] && (( want_hdmi )); then
+    # Captures from before the upload, so the first frames are in them.
+    start_captures
+    sleep 2
+  fi
+  gtimeout -s TERM -k 10 $timeout $kt </dev/null >$dir/console.log 2>&1 &
+  run_pid=$!
+  [[ -n $after ]] && (( want_hdmi )) && start_captures
+  wait $run_pid
+  rc=$?
+  run_pid=0
+  local took=$(( SECONDS - started ))
+  {
+    print -r -- "ended: $(date '+%Y-%m-%d %H:%M:%S')"
+    print -r -- "seconds: $took"
+    print -r -- "kos-tool status: $rc$( (( rc == 124 )) && print -n ' (timed out)')"
+  } >> $dir/run.txt
+
+  # dc-load-ip can take more than 6 s to answer after a program ends.
+  if ! ready 7; then
+    stop_captures
+    print -u2 "dctool-run: dc-load-ip on $host did not come back after $name; stopping (no restart)"
+    print -r -- "status: loader did not come back" >> $dir/run.txt
+    hang_frame $dir
+    give_console
+    exit 4
+  fi
+  # The program is done with the console: let the next client have it before
+  # the captures are closed.
+  (( $#o_hold )) || give_console
+  stop_captures
+  print -r -- "status: done" >> $dir/run.txt
+
+  print -r -- "$name rc=$rc ${took}s $dir"
+  (( rc && ! result )) && result=$rc
+  [[ -n $report ]] && { eval "$report ${(q)dir}" || true }
+done
+give_console
+exit $result

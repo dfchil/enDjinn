@@ -38,11 +38,16 @@ No build target depends on it, so builds use the committed header; make the
 header file as an explicit target, with `ENJ_INJECT_QFONT` set, to refresh
 it.
 
-## kos-tool-queued
+## Console tools
 
-[`tools/dctool/kos-tool-queued`](../tools/dctool/kos-tool-queued) queues
-`kos-tool` clients for one console. It is described in
-[Console queue](console-queue.md).
+[`tools/dctool/`](../tools/dctool) holds the tools for a shared console,
+described in [Console queue](console-queue.md):
+
+- `kos-tool-queued`: `kos-tool` in the console's queue.
+- `dctool-run`: runs programs on the console, one folder per run, with
+  optional HDMI video, stills and audio.
+- `dctool-lock.zsh`: the lock and queue both use, and `environ.sh` sources.
+- `hdmi-audio.swift`: records the HDMI capture's audio for `dctool-run --audio`.
 
 ## Profilers
 

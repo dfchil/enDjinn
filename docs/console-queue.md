@@ -4,10 +4,10 @@
 
 dc-load-ip serves one `kos-tool` client at a time. When several shells,
 scripts or agents share one Dreamcast, a second upload can break the first
-one's session. enDjinn's [`environ.sh`](../environ.sh) and the
-[`tools/dctool/kos-tool-queued`](../tools/dctool/kos-tool-queued) wrapper queue
-clients on a lock instead. Both are zsh scripts and need zsh's `zsh/system`
-module.
+one's session. enDjinn's [`environ.sh`](../environ.sh) and the tools in
+[`tools/dctool/`](../tools/dctool) queue clients on a lock instead, and give
+the console to whoever asked first. They are zsh scripts and need zsh's
+`zsh/system` module.
 
 ## Setting up
 
@@ -33,20 +33,30 @@ Copy [`environ.local.sh.example`](../environ.local.sh.example) and set:
 
 ## How the queue works
 
-`kos-tool-queued` takes the same arguments as `kos-tool`. Except for `--ready`
-probes, it takes an exclusive lock on `/tmp/dctool-<host>.lock` and then
-replaces itself with `kos-tool`, so the lock lasts exactly as long as that
-process. The host is `DCTOOL_HOST`, or the host given with `-t HOST[:PORT]`.
-
-Plain `kos-tool` is the real tool and takes no lock. On a shared console, use
-`kos-tool-queued` or hold `dctool_lock`.
+Whoever holds `/tmp/dctool-<host>.lock` owns the console. A client that wants
+it draws a numbered ticket in `/tmp/dctool-<host>.queue/` and waits; only the
+client with the lowest ticket tries the lock, so clients get the console in
+the order they asked. [`dctool-lock.zsh`](../tools/dctool/dctool-lock.zsh)
+does this for `kos-tool-queued`, `dctool_lock` and `dctool-run`.
 
 A client that finds the console busy prints who holds it (from
-`/tmp/dctool-<host>.who`) and waits up to `DCTOOL_LOCK_WAIT` seconds (default
-900). If the console is still busy it exits with status 75.
+`/tmp/dctool-<host>.who`) and its ticket, and waits up to
+`DCTOOL_LOCK_WAIT` seconds (default 900; 10800 for `dctool-run`). If it is
+still not its turn it gives up its ticket and exits with status 75.
 
-The `/tmp` files are not the lock itself and need no cleaning up: the kernel
-releases the lock when the process ends, however it ends.
+The lock and every ticket are POSIX locks held by their processes, which the
+kernel releases when a process ends, however it ends. A ticket whose owner has
+gone is removed by the next client in line, so a killed waiter does not hold
+up the queue. The `/tmp` files are not the locks themselves and need no
+cleaning up.
+
+`kos-tool-queued` takes the same arguments as `kos-tool`. Except for `--ready`
+probes, it waits in line for the console and then replaces itself with
+`kos-tool`, so the lock lasts exactly as long as that process. The host is
+`DCTOOL_HOST`, or the host given with `-t HOST[:PORT]`.
+
+Plain `kos-tool` is the real tool and takes no lock. On a shared console, use
+`kos-tool-queued`, `dctool-run`, or hold `dctool_lock`.
 
 ## Holding the console for several runs
 
@@ -69,12 +79,11 @@ probes.
 
 - **holder:** the process that holds the lock, from the `.who` file.
 - **running:** the `kos-tool` client running on that console.
-- **waiting:** every other process that has the lock file open, with its age,
-  directory and command. These are waiting for the lock, or keep it open
-  between their own runs.
-
-The lock has no order: whichever waiter the kernel wakes first gets the
-console.
+- **waiting:** the tickets in line, first in line first, each with who drew
+  it. A ticket marked `(gone)` belongs to a client that has ended; the next
+  client removes it.
+- **also has the lock file open:** any other process with the lock file
+  open, such as a shell from before the queue had tickets.
 
 ## Checking that the console is ready
 
@@ -93,3 +102,60 @@ A PixelFX restart also disturbs anything else attached to the console, such
 as HDMI capture, so it is meant only for a loader that does not respond. For
 an ordinary reset use the loader instead:
 `kos-tool-queued -t "$DCTOOL_HOST" -r`.
+
+## Running programs: dctool-run
+
+[`dctool-run`](../tools/dctool/dctool-run) runs one or more programs on the
+console, each in its own folder, and never restarts the console. It needs
+only zsh, `kos-tool` and GNU `timeout` (`gtimeout` from Homebrew's coreutils),
+not the rest of enDjinn, so any project can call it from enDjinn's checkout.
+
+```sh
+dctool-run -o build/hw --stage build/assets/afx --video \
+  base=build/a/game.elf test=build/b/game.elf
+```
+
+For each program, in order, it:
+
+1. waits in line for the console (it goes back in line before each program,
+   unless `--hold` keeps the console for all of them),
+2. checks that dc-load-ip is idle,
+3. runs the program with `kos-tool` under a timeout (`--timeout`, default
+   900 s; the program should end itself, the timeout is a backstop),
+4. checks that dc-load-ip comes back,
+5. gives the console to the next client, and prints one line:
+   `NAME rc=STATUS SECONDSs FOLDER`.
+
+Each run's folder, `OUT/NAME-YYYYmmdd-HHMMSS/` (`--out`, default
+`./build/hw`), is mounted as `/pc` on the console unless `--mount` names
+another, so files the program writes to `/pc` land in it. It holds
+`console.log` (everything the program printed), `run.txt` (the ELF, its
+sha256 and git commit, the console, times and status) and any captures:
+
+| Option | Capture |
+| --- | --- |
+| `--video` | the HDMI capture, 1080p 60 fps h264, `video.mp4` |
+| `--stills SECS` | a 640x480 still every SECS seconds, `still_NNN.jpg` |
+| `--audio` | the HDMI capture's sound, every sample, `audio.wav` (through [`hdmi-audio.swift`](../tools/dctool/hdmi-audio.swift)) |
+| `--capture-after REGEX` | start the captures when `console.log` matches REGEX, not at the upload |
+
+The capture devices are opened by name: `DCTOOL_HDMI_VIDEO` and
+`DCTOOL_HDMI_AUDIO` (default the Live Gamer Ultra's).
+
+If dc-load-ip does not answer before a run, or does not come back after one,
+`dctool-run` saves one HDMI frame of the screen as `hang.png`, says so and
+stops with status 3 or 4, without trying the remaining programs. It never
+resets the console, through the loader or the PixelFX: a person looks first.
+
+It keeps the Mac awake for the whole queue (`caffeinate -dimsu`): a Mac that
+sleeps mid-run stalls `kos-tool` and the timeout's clock alike and leaves the
+console running without a host. It also refuses to start while the Mac is in
+a dark wake (awake for maintenance with the display off, which
+`pmset -g systemstate` shows as no `Graphics` capability), after first trying
+to wake it fully.
+
+It refuses an ELF whose image leaves under 1 MB of the 16 MB of RAM
+(`--min-free-kb`), since such a program dies before KOS prints anything and
+leaves the console without a loader. `--report CMD` runs CMD with the run
+folder as its last argument after each run, for a project's own checks.
+`dctool-run --help` lists every option and exit status.
