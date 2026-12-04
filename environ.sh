@@ -91,6 +91,9 @@ dctool_queue() {
     print -r -- "  waiting: none"
   else
     print -r -- "  waiting, first in line first:"
+    # Under the counter lock, so that a ticket being made is not shown gone.
+    local cfd=
+    zsystem flock -t 10 -f cfd $q/.counter 2>/dev/null
     for t in $tickets; do
       # A ticket nobody holds locked belongs to a client that has gone; the
       # next client in line removes it.
@@ -99,8 +102,9 @@ dctool_queue() {
         zsystem flock -u $fd
         state=" (gone)"
       fi
-      print -r -- "    ${t:t}: $(<$t)$state"
+      [[ -e $t ]] && print -r -- "    ${t:t}: $(<$t)$state"
     done
+    [[ -n $cfd ]] && zsystem flock -u $cfd
   fi
   # Anyone else with the lock file open: a client from before the queue had
   # tickets, or one about to take the lock.

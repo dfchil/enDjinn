@@ -85,6 +85,10 @@ probes.
 - **also has the lock file open:** any other process with the lock file
   open, such as a shell from before the queue had tickets.
 
+A shell that sourced an older `environ.sh` keeps the old `dctool_lock`, which
+takes the lock without a ticket and so goes past the line. Source
+`environ.sh` again, or start a new shell, after updating enDjinn.
+
 ## Checking that the console is ready
 
 `ensure_dctool_ready` checks that dc-load-ip answers `kos-tool --ready`,
@@ -142,10 +146,22 @@ sha256 and git commit, the console, times and status) and any captures:
 The capture devices are opened by name: `DCTOOL_HDMI_VIDEO` and
 `DCTOOL_HDMI_AUDIO` (default the Live Gamer Ultra's).
 
+Captures run only while `dctool-run` holds the console: they stop before it
+gives the console to the next client. A capture that failed (no file, or
+ffmpeg or the recorder reported an error) is named in the summary line and
+in `run.txt`.
+
+With `--mount`, several clients may share one folder as `/pc`. `--clean GLOB`
+removes matching files from it just before the upload and `--collect GLOB`
+moves matching files from it into the run folder after the run, both while
+the console is held, so one client cannot delete or pick up another's files.
+
 If dc-load-ip does not answer before a run, or does not come back after one,
 `dctool-run` saves one HDMI frame of the screen as `hang.png`, says so and
 stops with status 3 or 4, without trying the remaining programs. It never
 resets the console, through the loader or the PixelFX: a person looks first.
+The timeout stops `kos-tool`, not the program on the console, so a run that
+times out always ends the queue this way.
 
 It keeps the Mac awake for the whole queue (`caffeinate -dimsu`): a Mac that
 sleeps mid-run stalls `kos-tool` and the timeout's clock alike and leaves the

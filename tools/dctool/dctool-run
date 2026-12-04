@@ -36,6 +36,16 @@
 #                       its name: --stage assets/afx gives /pc/afx); repeatable
 #   -T, --timeout SECS  stop a run after SECS seconds (default 900). The
 #                       program should end itself; this is only a backstop.
+#                       It stops kos-tool, not the program, so after a
+#                       timeout the loader never comes back and the queue
+#                       stops with status 4: a chain of runs ends at the
+#                       first one that times out.
+#       --clean GLOB    with --mount: remove files matching GLOB from the
+#                       mounted folder just before the upload; repeatable
+#       --collect GLOB  with --mount: move files matching GLOB from the
+#                       mounted folder into the run folder after the run;
+#                       repeatable. Both happen while the console is held,
+#                       so two clients sharing a folder do not mix files.
 #   -w, --wait SECS     wait up to SECS seconds in line for the console
 #                       (default $DCTOOL_LOCK_WAIT, else 10800); exit 75 after
 #       --hold          keep the console for all the ELFs instead of going
@@ -48,7 +58,8 @@
 #       --capture-after REGEX
 #                       start the captures when console.log matches REGEX
 #                       (grep -E), not when the upload starts
-#       --no-hdmi       no hang.png either
+#       --no-hdmi       no hang.png either. A capture that fails is named
+#                       in the summary line and run.txt.
 #       --report CMD    run CMD with the run folder as its last argument
 #                       after each run
 #       --min-free-kb N refuse an ELF whose image leaves under N KB of the
@@ -91,6 +102,7 @@ fi
 
 local -a o_help o_host o_out o_mount o_stage o_timeout o_wait o_hold o_fast
 local -a o_video o_stills o_audio o_after o_nohdmi o_report o_minfree
+local -a o_clean o_collect
 zparseopts -D -E -F -- \
   h=o_help -help=o_help \
   t:=o_host -host:=o_host \
@@ -102,7 +114,8 @@ zparseopts -D -E -F -- \
   -hold=o_hold -fast=o_fast \
   -video=o_video -stills:=o_stills -audio=o_audio \
   -capture-after:=o_after -no-hdmi=o_nohdmi \
-  -report:=o_report -min-free-kb:=o_minfree || exit 64
+  -report:=o_report -min-free-kb:=o_minfree \
+  -clean+:=o_clean -collect+:=o_collect || exit 64
 
 if (( $#o_help )); then
   sed -n '2,/^$/s/^# \{0,1\}//p' $0
@@ -127,6 +140,8 @@ local report=${o_report[-1]:-}
 local video_dev=${DCTOOL_HDMI_VIDEO:-Live Gamer Ultra 2.1-Video}
 local audio_dev=${DCTOOL_HDMI_AUDIO:-Live Gamer Ultra 2.1-Audio}
 local -a stages=(${o_stage:#(-s|--stage)})
+local -a cleans=(${o_clean:#--clean}) collects=(${o_collect:#--collect})
+(( ! ($#cleans + $#collects) )) || [[ -n $mount ]] || die "--clean and --collect need --mount"
 [[ -z $mount || -d $mount ]] || die "--mount $mount is not a folder"
 for d in $stages; do [[ -d $d ]] || die "--stage $d is not a folder"; done
 
@@ -195,25 +210,46 @@ if (( $#o_audio )) && [[ ! $audio_tool -nt $here/hdmi-audio.swift ]]; then
 fi
 
 local -i run_pid=0 vid_pid=0 stl_pid=0 aud_pid=0 result=0 rc i
-local dir
+local dir g
 
+# Closes the capture devices. Called while the console is still held: the
+# next client may want the devices for its own run.
 stop_captures() {
-  local p
+  local p j
   # ffmpeg ends its file cleanly on INT; the audio recorder on TERM.
   for p in $vid_pid $stl_pid; do
     (( p )) && { kill -INT $p 2>/dev/null; wait $p 2>/dev/null }
   done
   if (( aud_pid )); then
     kill -TERM $aud_pid 2>/dev/null
-    for (( i = 0; i < 10; i++ )); do kill -0 $aud_pid 2>/dev/null || break; sleep 1; done
+    for (( j = 0; j < 10; j++ )); do kill -0 $aud_pid 2>/dev/null || break; sleep 1; done
     # 2026-11-14 a recorder ignored TERM and INT; it must not outlive the run.
     kill -KILL $aud_pid 2>/dev/null
     wait $aud_pid 2>/dev/null
+  fi
+  vid_pid=0 stl_pid=0 aud_pid=0
+}
+
+# After the console is given away: the audio file, and a check that every
+# capture asked for left something. Sets capture_problems.
+local capture_problems=
+finish_captures() {
+  local -a bad=()
+  if (( $#o_audio )); then
     # The device has four channels, two of them copies: keep the first pair.
     [[ -s $dir/audio4.wav ]] && ffmpeg -hide_banner -loglevel error -y -i $dir/audio4.wav \
       -af "pan=stereo|c0=c0|c1=c1" $dir/audio.wav </dev/null && rm -f $dir/audio4.wav
+    [[ -s $dir/audio.wav && ! -s $dir/audio.log ]] || bad+="audio (see audio.log)"
   fi
-  vid_pid=0 stl_pid=0 aud_pid=0
+  if (( $#o_video )); then
+    # A failed start leaves no file, or a few hundred bytes of header.
+    local -a v=($dir/video.mp4(N.Lk+64))
+    (( $#v )) && [[ ! -s $dir/ffmpeg-video.log ]] || bad+="video (see ffmpeg-video.log)"
+  elif (( stills )); then
+    local -a st=($dir/still_*.jpg(N))
+    (( $#st )) && [[ ! -s $dir/ffmpeg-stills.log ]] || bad+="stills (see ffmpeg-stills.log)"
+  fi
+  capture_problems=${(j:, :)bad}
 }
 
 start_captures() {
@@ -243,7 +279,10 @@ start_captures() {
 
 on_signal() {
   print -u2 "dctool-run: interrupted"
-  (( run_pid )) && kill -TERM $run_pid 2>/dev/null
+  if (( run_pid )); then
+    kill -TERM $run_pid 2>/dev/null
+    print -r -- "status: interrupted; the program may still be running on the console" >> $dir/run.txt
+  fi
   stop_captures
   give_console
   exit 130
@@ -305,6 +344,10 @@ for (( i = 1; i <= $#elfs; i++ )); do
     exit 3
   fi
 
+  # Files from an earlier run in a shared mount, removed while the console is
+  # held so they cannot pass for this run's.
+  for g in $cleans; do rm -rf -- $mount/${~g}(N); done
+
   local -a kt=(kos-tool)
   (( $#o_fast )) && kt+=-f
   kt+=(-t $host -m ${mount:-$dir} -x $elf)
@@ -329,6 +372,14 @@ for (( i = 1; i <= $#elfs; i++ )); do
     print -r -- "kos-tool status: $rc$( (( rc == 124 )) && print -n ' (timed out)')"
   } >> $dir/run.txt
 
+  # This run's files from a shared mount, moved while the console is held.
+  local -a got=()
+  for g in $collects; do got+=($mount/${~g}(N)); done
+  if (( $#got )); then
+    mv -f -- $got $dir/
+    print -r -- "collected: ${(j: :)${got:t}}" >> $dir/run.txt
+  fi
+
   # dc-load-ip can take more than 6 s to answer after a program ends.
   if ! ready 7; then
     stop_captures
@@ -336,15 +387,18 @@ for (( i = 1; i <= $#elfs; i++ )); do
     print -r -- "status: loader did not come back" >> $dir/run.txt
     hang_frame $dir
     give_console
+    finish_captures
     exit 4
   fi
-  # The program is done with the console: let the next client have it before
-  # the captures are closed.
-  (( $#o_hold )) || give_console
+  # Captures stop while the console is held; then the next client can have
+  # the console and the capture devices.
   stop_captures
+  (( $#o_hold )) || give_console
+  finish_captures
   print -r -- "status: done" >> $dir/run.txt
+  [[ -n $capture_problems ]] && print -r -- "capture failed: $capture_problems" >> $dir/run.txt
 
-  print -r -- "$name rc=$rc ${took}s $dir"
+  print -r -- "$name rc=$rc ${took}s $dir${capture_problems:+  CAPTURE FAILED: $capture_problems}"
   (( rc && ! result )) && result=$rc
   [[ -n $report ]] && { eval "$report ${(q)dir}" || true }
 done

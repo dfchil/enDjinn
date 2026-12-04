@@ -47,8 +47,11 @@ _dctool_take() {
     return 73
   }
 
-  # Draw the next number. The counter file is locked while next is read and
-  # written; they are separate files, so writing next does not drop the lock.
+  # Draw the next number and make the ticket while holding the counter lock.
+  # A ticket is visible before its owner has locked it, so anyone removing a
+  # ticket for a dead owner takes the counter lock first (_dctool_front):
+  # then it never sees a ticket in that gap. next and the tickets are other
+  # files than .counter, so writing them does not drop the counter lock.
   zsystem flock -t 10 -f cfd $q/.counter 2>/dev/null || {
     print -u2 "dctool: cannot lock $q/.counter"
     return 73
@@ -57,34 +60,21 @@ _dctool_take() {
   [[ -s $q/next ]] && n=$(<$q/next)
   (( n++ ))
   print -r -- $n > $q/next
-  zsystem flock -u $cfd
   ticket=$q/${(l:12::0:)n}
   # Write the label before locking the ticket: writing it later would open
   # the file again and drop this process's lock on it.
   print -r -- "$label" > $ticket
-  zsystem flock -f tfd $ticket 2>/dev/null || {
+  if ! zsystem flock -t 10 -f tfd $ticket 2>/dev/null; then
     rm -f $ticket
+    zsystem flock -u $cfd
     print -u2 "dctool: cannot lock $ticket"
     return 73
-  }
+  fi
+  zsystem flock -u $cfd
 
   while :; do
-    # The front of the line is the lowest ticket whose owner is still alive.
-    front=
-    for t in $q/<->(N); do
-      if [[ $t == $ticket ]]; then
-        front=$t
-        break
-      fi
-      if zsystem flock -t 0 -f pfd $t 2>/dev/null; then
-        # Its owner is gone.
-        rm -f $t
-        zsystem flock -u $pfd
-        continue
-      fi
-      front=$t
-      break
-    done
+    _dctool_front $q $ticket
+    front=$REPLY
     if [[ $front == $ticket ]] &&
        zsystem flock -t 0 $exec_flag -f fd $lock 2>/dev/null; then
       break
@@ -108,6 +98,36 @@ _dctool_take() {
   # Who holds it, for the next client's message and dctool_queue.
   print -r -- "$label" > $who
   REPLY=$fd
+}
+
+# _dctool_front QUEUE_DIR OWN_TICKET
+#
+# Sets REPLY to the front of the line: the lowest ticket whose owner is still
+# alive. Tickets of owners that have gone are removed on the way. Holds the
+# counter lock meanwhile, so a ticket that is made but not yet locked is
+# never taken for a dead owner's. It stops at OWN_TICKET without probing it:
+# POSIX locks never conflict within one process, so the probe would succeed,
+# and closing it would drop this process's own lock on the ticket.
+_dctool_front() {
+  emulate -L zsh
+  local q=$1 own=$2 cfd pfd t
+  REPLY=
+  zsystem flock -t 10 -f cfd $q/.counter 2>/dev/null || return 0
+  for t in $q/<->(N); do
+    if [[ $t == $own ]]; then
+      REPLY=$t
+      break
+    fi
+    if zsystem flock -t 0 -f pfd $t 2>/dev/null; then
+      # Nobody holds it: its owner is gone.
+      rm -f $t
+      zsystem flock -u $pfd
+      continue
+    fi
+    REPLY=$t
+    break
+  done
+  zsystem flock -u $cfd
 }
 
 # Holds the console lock in this shell until dctool_unlock or the shell ends,
