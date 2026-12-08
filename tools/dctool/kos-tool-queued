@@ -1,26 +1,22 @@
 #!/usr/bin/env zsh
 # Runs kos-tool in the queue for one Dreamcast. environ.sh puts this directory
 # on PATH. Plain kos-tool stays the real tool and takes no lock, so a shared
-# console needs this command or dctool_lock.
+# console needs this command, dctool_lock or dctool-run.
 #
-# Uploads, resets and everything else except --ready probes take a lock on
-# /tmp/dctool-$DCTOOL_HOST.lock and then exec kos-tool, so the lock is held by
-# the kos-tool process itself. The kernel releases it when that process ends,
-# however it ends (kill -9 and gtimeout included); the files left in /tmp are
-# not the lock and need no cleanup.
+# Uploads, resets and everything else except --ready probes wait in line for
+# /tmp/dctool-$DCTOOL_HOST.lock (see dctool-lock.zsh) and then exec kos-tool,
+# so the lock is held by the kos-tool process itself. The kernel releases it
+# when that process ends, however it ends (kill -9 and gtimeout included).
 #
-# zsystem flock takes a POSIX (fcntl) lock, which a process loses when it closes
-# any descriptor of the file, so who holds it goes in a separate .who file.
-#
-# A client that cannot get the lock waits up to $DCTOOL_LOCK_WAIT seconds
-# (default 900) and then exits 75. DCTOOL_LOCK_HELD is set by dctool_lock in
-# environ.sh; its children skip the lock their shell already holds.
-
-zmodload zsh/system || exit 70
+# A client that does not reach the console within $DCTOOL_LOCK_WAIT seconds
+# (default 900) exits 75. DCTOOL_LOCK_HELD is set by dctool_lock; its children
+# skip the lock their shell already holds.
 
 if [[ -n $DCTOOL_LOCK_HELD || ${argv[(I)--ready]} -gt 0 ]]; then
   exec kos-tool "$@"
 fi
+
+source ${0:A:h}/dctool-lock.zsh || exit 70
 
 host=${DCTOOL_HOST:-default}
 # -t HOST[:PORT] names the console when DCTOOL_HOST does not.
@@ -28,17 +24,7 @@ i=${argv[(i)-t]}
 if (( i < $#argv )); then
   host=${argv[i+1]%%:*}
 fi
-lock=/tmp/dctool-$host.lock
-who=/tmp/dctool-$host.who
-: >> $lock 2>/dev/null || { print -u2 "kos-tool-queued: cannot create $lock"; exit 73 }
 
-if ! zsystem flock -t 0 -e -f fd $lock 2>/dev/null; then
-  print -u2 "kos-tool-queued: $host is in use, waiting up to ${DCTOOL_LOCK_WAIT:-900} s for: $(<$who)"
-  if ! zsystem flock -t ${DCTOOL_LOCK_WAIT:-900} -e -f fd $lock 2>/dev/null; then
-    print -u2 "kos-tool-queued: $host still in use by: $(<$who)"
-    exit 75
-  fi
-fi
-# Who holds it, for the next client's message; only informative.
-print -r -- "pid $$ in ${PWD/#$HOME/~} since $(date '+%H:%M:%S'): kos-tool $*" > $who
+_dctool_take $host ${DCTOOL_LOCK_WAIT:-900} \
+  "pid $$ in ${PWD/#$HOME/~} since $(date '+%H:%M:%S'): kos-tool $*" 1 || exit $?
 exec kos-tool "$@"

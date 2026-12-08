@@ -55,46 +55,22 @@ dctool_loader_ready() {
   kos-tool --ready -t "$1" >/dev/null 2>&1
 }
 
-# Holds the console lock in this shell until dctool_unlock or the shell ends,
-# so several kos-tool runs in a row keep the console (kos-tool-queued takes the
-# lock for one run). Waits up to $DCTOOL_LOCK_WAIT seconds (default 900);
-# returns 75 if the console stays in use.
-dctool_lock() {
-  [[ -n "$DCTOOL_LOCK_HELD" ]] && return 0
-  zmodload zsh/system || return 70
-  # A POSIX lock, lost if this shell closes any descriptor of the lock file;
-  # who holds it goes in the .who file (see tools/dctool/kos-tool-queued).
-  local lock=/tmp/dctool-${DCTOOL_HOST:-default}.lock who=/tmp/dctool-${DCTOOL_HOST:-default}.who fd
-  : >> "$lock" || return 73
-  if ! zsystem flock -t 0 -f fd "$lock" 2>/dev/null; then
-    echo "DCTOOL_HOST ($DCTOOL_HOST) is in use, waiting up to ${DCTOOL_LOCK_WAIT:-900} s for: $(<$who)"
-    if ! zsystem flock -t ${DCTOOL_LOCK_WAIT:-900} -f fd "$lock" 2>/dev/null; then
-      echo "DCTOOL_HOST ($DCTOOL_HOST) is still in use by: $(<$who)"
-      return 75
-    fi
-  fi
-  print -r -- "pid $$ in ${PWD/#$HOME/~} since $(date '+%H:%M:%S'): dctool_lock" > "$who"
-  typeset -g DCTOOL_LOCK_FD=$fd
-  export DCTOOL_LOCK_HELD=$$
-}
-
-dctool_unlock() {
-  [[ -n "$DCTOOL_LOCK_FD" ]] && zsystem flock -u $DCTOOL_LOCK_FD
-  unset DCTOOL_LOCK_FD DCTOOL_LOCK_HELD
-}
+# dctool_lock and dctool_unlock: the console lock and its queue, shared with
+# kos-tool-queued and dctool-run.
+source ${${(%):-%x}:A:h}/tools/dctool/dctool-lock.zsh
 
 # Lists running kos-tool clients ("pid args"), leaving out --ready probes.
 dctool_clients() {
   ps -Ao pid=,args= | awk '$2 ~ /(^|\/)kos-tool$/ && !/ --ready/ { sub(/^ +/, ""); print }'
 }
 
-# Shows who holds the console lock, the kos-tool client running on it, and
-# every other process with the lock file open. Those are waiting for the lock,
-# or hold it open between runs (dctool_unlock keeps the descriptor). The lock
-# has no order: whichever waiter the kernel wakes first gets the console.
+# Shows who holds the console lock, the kos-tool client running on it, and the
+# line of clients waiting for it, first in line first.
 dctool_queue() {
+  emulate -L zsh
   local host=${1:-${DCTOOL_HOST:-default}}
-  local lock=/tmp/dctool-$host.lock who=/tmp/dctool-$host.who holder= line pid cwd
+  local lock=/tmp/dctool-$host.lock who=/tmp/dctool-$host.who q=/tmp/dctool-$host.queue
+  local holder= line pid cwd t fd state
   [[ -r $who ]] && holder=${${(z)$(<$who)}[2]}
   print -r -- "console $host"
   if [[ -n $holder ]] && kill -0 $holder 2>/dev/null; then
@@ -110,13 +86,32 @@ dctool_queue() {
   else
     print -r -- "  running: none"
   fi
+  local -a tickets=($q/<->(N))
+  if (( ! $#tickets )); then
+    print -r -- "  waiting: none"
+  else
+    print -r -- "  waiting, first in line first:"
+    # Under the counter lock, so that a ticket being made is not shown gone.
+    local cfd=
+    zsystem flock -t 10 -f cfd $q/.counter 2>/dev/null
+    for t in $tickets; do
+      # A ticket nobody holds locked belongs to a client that has gone; the
+      # next client in line removes it.
+      state=
+      if zsystem flock -t 0 -f fd $t 2>/dev/null; then
+        zsystem flock -u $fd
+        state=" (gone)"
+      fi
+      [[ -e $t ]] && print -r -- "    ${t:t}: $(<$t)$state"
+    done
+    [[ -n $cfd ]] && zsystem flock -u $cfd
+  fi
+  # Anyone else with the lock file open: a client from before the queue had
+  # tickets, or one about to take the lock.
   local -a pids=(${(f)"$(lsof -t $lock 2>/dev/null)"})
   pids=(${pids:#$holder})
-  if (( ! $#pids )); then
-    print -r -- "  waiting: none"
-    return 0
-  fi
-  print -r -- "  waiting or between runs (age of the process, its directory, its command):"
+  (( $#pids )) || return 0
+  print -r -- "  also has the lock file open (age of the process, its directory, its command):"
   for pid in $pids; do
     cwd=$(lsof -a -p $pid -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')
     line=$(ps -o etime=,args= -p $pid 2>/dev/null) || continue
