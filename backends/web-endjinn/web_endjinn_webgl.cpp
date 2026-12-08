@@ -500,6 +500,23 @@ GLenum depth_func_for(pvr_depthcmp_mode_t mode) {
   }
 }
 
+GLenum blend_factor_for(uint32_t pvr_factor, bool source) {
+  using enj_host_pvr::BlendFactor;
+  switch (enj_host_pvr::blend_factor(pvr_factor, source)) {
+  case BlendFactor::zero: return GL_ZERO;
+  case BlendFactor::one: return GL_ONE;
+  case BlendFactor::src_color: return GL_SRC_COLOR;
+  case BlendFactor::one_minus_src_color: return GL_ONE_MINUS_SRC_COLOR;
+  case BlendFactor::dst_color: return GL_DST_COLOR;
+  case BlendFactor::one_minus_dst_color: return GL_ONE_MINUS_DST_COLOR;
+  case BlendFactor::src_alpha: return GL_SRC_ALPHA;
+  case BlendFactor::one_minus_src_alpha: return GL_ONE_MINUS_SRC_ALPHA;
+  case BlendFactor::dst_alpha: return GL_DST_ALPHA;
+  case BlendFactor::one_minus_dst_alpha: return GL_ONE_MINUS_DST_ALPHA;
+  }
+  return GL_ONE;
+}
+
 void set_draw_state(const DrawBatch &batch, DrawMode mode) {
   GenericDrawState desired{};
   desired.depth_test = batch.depth_test;
@@ -553,6 +570,8 @@ void set_draw_state(const DrawBatch &batch, DrawMode mode) {
      * PVR's autosort off) each face tests and writes as its header says. */
     desired.depth_write = !g_translucent_autosort && batch.depth_write;
     desired.blend = true;
+    desired.blend_source = blend_factor_for(batch.blend_src, true);
+    desired.blend_destination = blend_factor_for(batch.blend_dst, false);
   }
 
   const bool invalid = !g_generic_draw_state_valid;
@@ -607,7 +626,10 @@ void set_draw_state(const DrawBatch &batch, DrawMode mode) {
        desired.blend_source != g_generic_draw_state.blend_source ||
        desired.blend_destination !=
            g_generic_draw_state.blend_destination)) {
-    glBlendFunc(desired.blend_source, desired.blend_destination);
+    /* The header's factors blend the colour; alpha keeps the default
+     * blend, so the canvas's alpha is what it was before. */
+    glBlendFuncSeparate(desired.blend_source, desired.blend_destination,
+                        GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   }
   if (invalid ||
       desired.punch_through != g_generic_draw_state.punch_through) {

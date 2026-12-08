@@ -50,6 +50,8 @@ struct DrawBatch {
     bool modifier_volume_last;
     uint32_t modifier_mode;
     bool alpha_cutout;
+    uint32_t blend_src;  // PVR_BLEND_*; applied to PVR_LIST_TR_POLY only
+    uint32_t blend_dst;
 };
 
 struct FrameDrawData {

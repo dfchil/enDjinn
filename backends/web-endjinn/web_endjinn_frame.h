@@ -29,6 +29,8 @@ struct DrawBatch {
   bool depth_write{};
   pvr_depthcmp_mode_t depth_cmp{PVR_DEPTHCMP_GREATER};
   bool alpha_cutout{};
+  uint32_t blend_src{PVR_BLEND_SRCALPHA}; /* applied to PVR_LIST_TR_POLY only */
+  uint32_t blend_dst{PVR_BLEND_INVSRCALPHA};
   bool textured{};
   pvr_ptr_t texture{};
   uint32_t texture_format{};
