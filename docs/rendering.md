@@ -55,7 +55,7 @@ translucent and punch-through text.
   `lists_done` or outside the scene counts for no renderer.
 
   ```c
-  /* Bytes of TA vertex buffer each renderer used this frame. */
+  /* Bytes of the TA's vertex buffer each renderer filled this frame. */
   static uint32_t before;
   static void item_begin(pvr_list_t list, void (*fn)(void *), void *fn_data,
                          void *data) {
@@ -67,13 +67,21 @@ translucent and punch-through text.
   }
   ```
 
-  `PVR_TA_VERTBUF_POS` moves as the TA takes in what a renderer sends it
-  directly (store queues, or `pvr_prim()` without vertex DMA). Vertices still
-  in the TA's input queue when the renderer returns count for the next one.
+  `PVR_TA_VERTBUF_POS` is where the TA has written in its vertex buffer, so
+  it moves as the TA takes in what a renderer sends it directly (store queues,
+  `pvr_dr`, or `pvr_prim()` without vertex DMA). The TA is a few blocks behind
+  what was sent: at most a few vertices still on its input side when the
+  renderer returns count for the next one. The number is the space the TA
+  used, not the bytes the renderer sent: the TA keeps a 32-byte header or
+  vertex in fewer words, so it is typically about half, and the object
+  pointer lists grow elsewhere.
+
   With KOS's vertex DMA the TA gets a list only after it closes; compare
   `pvr_vertbuf_tail(list)` instead. A hash of the vertices needs them in RAM:
   the vertex DMA buffer has them, while a renderer that writes straight to the
-  TA has to be pointed at a RAM buffer for the measuring run.
+  TA has to be pointed at a RAM buffer for the measuring run. In that run
+  `PVR_TA_VERTBUF_POS` does not move for it at all, so take the count from the
+  renderer's own write pointer there.
 - `enj_render_lists_clear()` drops everything queued, for a frame abandoned
   half way.
 - `enj_render_palette_mode_set(fmt)` changes the PVR palette format once the
