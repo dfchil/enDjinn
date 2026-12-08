@@ -52,20 +52,30 @@ translucent and punch-through text.
   renderer submits; nothing is called per primitive. Without the switch the
   calls are compiled out. They see only what goes through
   `enj_render_list_add()`: whatever a game submits from `list_begin`,
-  `lists_done` or outside the scene counts for no renderer.
+  `lists_done` or outside the scene counts for no renderer. Make does not rebuild
+  `enj_render.o` when only the switch changes: clean the build after a flip.
 
   ```c
   /* Bytes of the TA's vertex buffer each renderer filled this frame. */
+  #if ENJ_RENDER_ITEM_HOOKS != 1
+  #error "this tool needs ENJ_RENDER_ITEM_HOOKS=1" /* not zeros at run time */
+  #endif
   static uint32_t before;
   static void item_begin(pvr_list_t list, void (*fn)(void *), void *fn_data,
                          void *data) {
+    (void)list, (void)fn, (void)fn_data, (void)data;
     before = PVR_GET(PVR_TA_VERTBUF_POS);
   }
   static void item_end(pvr_list_t list, void (*fn)(void *), void *fn_data,
                        void *data) {
+    (void)list, (void)fn_data, (void)data;
     account(fn, PVR_GET(PVR_TA_VERTBUF_POS) - before);
   }
   ```
+
+  There is one set of hooks. A tool that adds its own on top of a game's
+  takes the game's with `enj_render_hooks_get()` first and calls them from
+  its own.
 
   `PVR_TA_VERTBUF_POS` is where the TA has written in its vertex buffer, so
   it moves as the TA takes in what a renderer sends it directly (store queues,

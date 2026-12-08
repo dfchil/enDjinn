@@ -35,9 +35,17 @@ void pvr_list_finish(void) { note("LF "); }
 
 static void render_a(void *data) { note("a%d ", *(int *)data); }
 static void render_b(void *data) { note("b%d ", *(int *)data); }
+/* Queues render_b into the list being drawn, as a renderer may. */
+static void render_q(void *data) {
+  note("q ");
+  enj_render_list_add(PVR_LIST_OP_POLY, render_b, data);
+}
 
 static char *name(void (*renderer)(void *)) {
-  return renderer == render_a ? "a" : renderer == render_b ? "b" : "?";
+  return renderer == render_a   ? "a"
+         : renderer == render_b ? "b"
+         : renderer == render_q ? "q"
+                                : "?";
 }
 
 static void scene_begin(void *data) { note("sb%s ", (char *)data); }
@@ -111,6 +119,36 @@ int main(void) {
   }
   trace[0] = '\0';
 
+  /* A renderer that queues into its own list: the new item is drawn in this
+   * scene, also when it lands in a new segment. */
+  for (int i = 0; i < 63; i++) {
+    enj_render_list_add(PVR_LIST_OP_POLY, render_a, &one);
+  }
+  enj_render_list_add(PVR_LIST_OP_POLY, render_q, &two);
+  trace[0] = '\0';
+  enj_render_scene();
+  char *q = strstr(trace, "q ");
+#if ENJ_RENDER_ITEM_HOOKS == 1
+  const char *tail = "0q2*] [0b2* b2 0b2*] le0* LF ld* SF";
+#else
+  const char *tail = "q b2 le0* LF ld* SF";
+#endif
+  if (q == NULL || strstr(q, tail) == NULL) {
+    fprintf(stderr, "queued while drawing:\n  got  %s\n  want ...%s\n",
+            q ? q : trace, tail);
+    failures++;
+  }
+  trace[0] = '\0';
+
+  /* enj_render_hooks_get returns what was set. */
+  enj_render_hooks_t got;
+  enj_render_hooks_get(&got);
+  if (got.list_end != list_end || got.item_end != item_end ||
+      got.data != hooks.data) {
+    fprintf(stderr, "enj_render_hooks_get: not the hooks set\n");
+    failures++;
+  }
+
   /* A held frame calls no hooks. */
   enj_render_list_add(PVR_LIST_OP_POLY, render_a, &one);
   enj_render_hold_frame();
@@ -119,6 +157,11 @@ int main(void) {
 
   /* No hooks set. */
   enj_render_hooks_set(NULL);
+  enj_render_hooks_get(&got);
+  if (got.scene_begin != NULL || got.item_begin != NULL) {
+    fprintf(stderr, "enj_render_hooks_get after NULL: not empty\n");
+    failures++;
+  }
   enj_render_list_add(PVR_LIST_OP_POLY, render_a, &one);
   enj_render_scene();
   expect("no hooks", "SB LB0 a1 LF SF");

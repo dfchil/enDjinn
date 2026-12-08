@@ -61,6 +61,12 @@ void enj_render_hooks_set(const enj_render_hooks_t *hooks) {
 #endif
 }
 
+void enj_render_hooks_get(enj_render_hooks_t *hooks) {
+  if (hooks != NULL) {
+    *hooks = _render_hooks;
+  }
+}
+
 void enj_render_post_callback_set(void (*post_call)(void *), void *data) {
   _render_post_call = post_call;
   _render_post_data = data;

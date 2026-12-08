@@ -114,6 +114,13 @@ typedef struct enj_render_hooks_s {
 void enj_render_hooks_set(const enj_render_hooks_t *hooks);
 
 /**
+ * The hooks set now, all NULL if none. There is one set: a tool that adds its
+ * own to a game's keeps a copy of these and calls them from its own hooks.
+ * @param hooks Receives a copy
+ */
+void enj_render_hooks_get(enj_render_hooks_t *hooks);
+
+/**
  * Set a callback to be called after each rendering iteration
  * @param render_post_call Pointer to the callback function
  * @param data Pointer to data to pass to the callback
