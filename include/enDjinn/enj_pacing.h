@@ -22,7 +22,9 @@ typedef enum {
    * updater but shows no new scene (enj_render_hold_frame()), and the tick
    * after it is due on its original refresh again, so game time keeps up. At
    * most every second tick is dropped, and a stall of more than a few
-   * refreshes (a load) starts the schedule again instead. */
+   * refreshes (a load) starts the schedule again instead. A frame is late
+   * when its tick finishes after its refresh; a PVR render that runs over a
+   * refresh is not seen (docs/modes.md, Frame pacing). */
   ENJ_PACING_DROP_LATE,
   /** One tick per display refresh, a new scene on every second tick only: a
    * 30 fps picture on 60 Hz video, with the updater still called every
