@@ -86,13 +86,39 @@ typedef struct enj_render_hooks_s {
    * registers such as the fog table, for instance). */
   void (*lists_done)(void *data);
   void *data; /**< Passed to each of them */
+  /** After the list's last renderer, before pvr_list_finish(list). */
+  void (*list_end)(pvr_list_t list, void *data);
+  /** Before each queued renderer: the list, the renderer and the data it was
+   * queued with. For measuring or hashing what each renderer submits, such as
+   * reading PVR_TA_VERTBUF_POS before and after it. Called only in a build
+   * with ENJ_RENDER_ITEM_HOOKS=1. */
+  void (*item_begin)(pvr_list_t list, void (*renderer)(void *),
+                     void *renderer_data, void *data);
+  /** After each queued renderer returned; the same arguments as item_begin.
+   * Only with ENJ_RENDER_ITEM_HOOKS=1. */
+  void (*item_end)(pvr_list_t list, void (*renderer)(void *),
+                   void *renderer_data, void *data);
 } enj_render_hooks_t;
 
 /**
  * Set the scene's hooks. A held frame (enj_render_hold_frame()) calls none.
- * @param hooks The hooks, copied; NULL for none
+ *
+ * item_begin and item_end see only what goes through enj_render_list_add().
+ * Submissions made elsewhere, such as from list_begin or lists_done, fall
+ * between them and count for no renderer.
+ *
+ * @param hooks The hooks, copied; NULL for none. In a build without
+ * ENJ_RENDER_ITEM_HOOKS=1, item_begin and item_end are never called, and
+ * setting them prints a note with ENJ_DEBUG_PRINT.
  */
 void enj_render_hooks_set(const enj_render_hooks_t *hooks);
+
+/**
+ * The hooks set now, all NULL if none. There is one set: a tool that adds its
+ * own to a game's keeps a copy of these and calls them from its own hooks.
+ * @param hooks Receives a copy
+ */
+void enj_render_hooks_get(enj_render_hooks_t *hooks);
 
 /**
  * Set a callback to be called after each rendering iteration

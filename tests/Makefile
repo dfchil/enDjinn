@@ -8,6 +8,7 @@ CPP_API_TARGET := public_api_cpp_test
 RESOURCE_TARGET := resource_safety_test
 TRANSLUCENT_SORT_TARGET := translucent_sort_test
 WEB_FRAME_TARGET := web_frame_test
+RENDER_HOOKS_TARGET := render_hooks_test
 MODIFIER_VISUAL_BUILD := $(CURDIR)/build/deep-modifiers-pc
 MODIFIER_VISUAL_BINARY := $(MODIFIER_VISUAL_BUILD)/enj_deep_modifiers
 MODIFIER_BENCH_APP := $(CURDIR)/apps/modifier_benchmark
@@ -21,7 +22,7 @@ CFLAGS := -std=gnu23 -Wall -Wextra -Werror \
 
 check: public-headers $(CPP_API_TARGET) $(TARGET) $(DEBUG_MENU_TARGET) \
 		$(RESOURCE_TARGET) $(TEXTURE_TARGET) $(TRANSLUCENT_SORT_TARGET) \
-		$(WEB_FRAME_TARGET)
+		$(WEB_FRAME_TARGET) $(RENDER_HOOKS_TARGET) $(RENDER_HOOKS_TARGET)_off
 	./$(CPP_API_TARGET)
 	./$(TARGET)
 	./$(DEBUG_MENU_TARGET)
@@ -29,6 +30,8 @@ check: public-headers $(CPP_API_TARGET) $(TARGET) $(DEBUG_MENU_TARGET) \
 	./$(TEXTURE_TARGET)
 	./$(TRANSLUCENT_SORT_TARGET)
 	./$(WEB_FRAME_TARGET)
+	./$(RENDER_HOOKS_TARGET)
+	./$(RENDER_HOOKS_TARGET)_off
 	$(PYTHON) dctrace_decoder_test.py
 
 public-headers:
@@ -45,6 +48,13 @@ $(DEBUG_MENU_TARGET): debug_menu_test.c $(ROOT)/code/enj_debug_menu.c \
 		$(ROOT)/code/enj_debug_menu_mode.c $(ROOT)/code/enj_mode.c
 	$(CC) $(CFLAGS) -DENJ_INJECT_QFONT=1 -DENJ_DEBUG_MENU=1 \
 		debug_menu_test.c $(ROOT)/code/enj_mode.c -o $@
+
+# Built with the per-renderer hooks and without them.
+$(RENDER_HOOKS_TARGET): render_hooks_test.c $(ROOT)/code/enj_render.c
+	$(CC) $(CFLAGS) -DENJ_RENDER_ITEM_HOOKS=1 $^ -o $@
+
+$(RENDER_HOOKS_TARGET)_off: render_hooks_test.c $(ROOT)/code/enj_render.c
+	$(CC) $(CFLAGS) $^ -o $@
 
 $(RESOURCE_TARGET): resource_safety_test.c $(ROOT)/code/enj_texture.c
 	$(CC) $(CFLAGS) $^ -o $@
@@ -111,7 +121,8 @@ $(CPP_API_TARGET): public_api_cpp_test.cpp
 
 clean:
 	rm -f $(TARGET) $(DEBUG_MENU_TARGET) $(TEXTURE_TARGET) $(CPP_API_TARGET) \
-		$(RESOURCE_TARGET) $(TRANSLUCENT_SORT_TARGET) $(WEB_FRAME_TARGET)
+		$(RESOURCE_TARGET) $(TRANSLUCENT_SORT_TARGET) $(WEB_FRAME_TARGET) \
+		$(RENDER_HOOKS_TARGET) $(RENDER_HOOKS_TARGET)_off
 	rm -rf build $(FRAME_PACING_APP)/bin $(FRAME_PACING_APP)/build
 
 .PHONY: check clean public-headers frame-pacing-hw modifier-volume-visual \
