@@ -10,9 +10,9 @@ compiler flags. `make cfg_info` and `make auto_variables` print the result.
 ## Switches are off at 0
 
 The on/off switches below (`ENJ_INJECT_QFONT`, `ENJ_DEBUG_MENU`,
-`ENJ_ADD_LOGO_TEXTURE`, `ENJ_DBG_PRINT`, `ENJ_DBG_GDB`, `ENJ_DCTRACE`,
-`ENJ_DCPROF` and `RELEASEBUILD`) are off when unset, empty or `0`, and on for
-any other value, so `ENJ_DEBUG_MENU=$(DEBUG_MENU)` follows a project's own
+`ENJ_RENDER_ITEM_HOOKS`, `ENJ_ADD_LOGO_TEXTURE`, `ENJ_DBG_PRINT`,
+`ENJ_DBG_GDB`, `ENJ_DCTRACE`, `ENJ_DCPROF` and `RELEASEBUILD`) are off when
+unset, empty or `0`, and on for any other value, so `ENJ_DEBUG_MENU=$(DEBUG_MENU)` follows a project's own
 0/1 switch. `ENJ_WEB_SIMD` is compared with `1`. `ENJ_FSAA`,
 `ENJ_FRAME_RATE` and `ENJ_SHOWFRAMETIMES` pass their value to the compiler,
 which compares it.
@@ -42,6 +42,7 @@ which compares it.
 | `ENJ_ADD_LOGO_TEXTURE` | Adds enDjinn's logo textures to the generated assets. |
 | `ENJ_FSAA` | Passed as `-DENJ_FSAA=<value>`; `1` enables horizontal FSAA and sets `ENJ_XSCALE` to 2. |
 | `ENJ_FRAME_RATE` | Positive value: frame deadline in frames per second. See [frame pacing](modes.md#frame-pacing). |
+| `ENJ_RENDER_ITEM_HOOKS` | Calls the [render hooks](rendering.md#frame-hooks)' `item_begin` and `item_end` around each queued renderer. |
 | `ENJ_SHOWFRAMETIMES` | `1` colours the Dreamcast video border by frame phase. |
 | `ENJ_DBG_PRINT` | Enables `ENJ_DEBUG_PRINT` output on stdout. On Dreamcast it also counts cache misses and prints them at shutdown, appending them to `ENJ_CBASEPATH "/pstats.txt"`. |
 | `ENJ_DBG_GDB` | Calls KOS `gdb_init()` in `enj_state_init_defaults()` (Dreamcast). |

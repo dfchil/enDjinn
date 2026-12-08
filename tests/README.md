@@ -17,6 +17,8 @@ It covers:
 - texture resource ownership and invalid input;
 - host PVR texture and palette decoding;
 - translucent dependency ordering;
+- the order of the render hooks and renderers in a scene, with and without
+  `ENJ_RENDER_ITEM_HOOKS`;
 - Web frame batching, including alpha-cutout batch identity; and
 - interleaved-thread `dctrace` decoding.
 

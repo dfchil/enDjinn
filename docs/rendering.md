@@ -44,7 +44,36 @@ translucent and punch-through text.
   each `pvr_list_begin()`, `lists_done` after the last list closed and before
   `pvr_scene_finish()`. A game that queues each draw straight into its list
   needs them: a list is then a pass of its own over the frame, and
-  `list_begin` puts back what the pass starts from.
+  `list_begin` puts back what the pass starts from. `list_end` runs after a
+  list's last renderer, before `pvr_list_finish()`.
+- In a build with `ENJ_RENDER_ITEM_HOOKS=1`, `item_begin` and `item_end` run
+  before and after each queued renderer, with the list, the renderer and the
+  data it was queued with. They are for tools that measure or hash what each
+  renderer submits; nothing is called per primitive. Without the switch the
+  calls are compiled out. They see only what goes through
+  `enj_render_list_add()`: whatever a game submits from `list_begin`,
+  `lists_done` or outside the scene counts for no renderer.
+
+  ```c
+  /* Bytes of TA vertex buffer each renderer used this frame. */
+  static uint32_t before;
+  static void item_begin(pvr_list_t list, void (*fn)(void *), void *fn_data,
+                         void *data) {
+    before = PVR_GET(PVR_TA_VERTBUF_POS);
+  }
+  static void item_end(pvr_list_t list, void (*fn)(void *), void *fn_data,
+                       void *data) {
+    account(fn, PVR_GET(PVR_TA_VERTBUF_POS) - before);
+  }
+  ```
+
+  `PVR_TA_VERTBUF_POS` moves as the TA takes in what a renderer sends it
+  directly (store queues, or `pvr_prim()` without vertex DMA). Vertices still
+  in the TA's input queue when the renderer returns count for the next one.
+  With KOS's vertex DMA the TA gets a list only after it closes; compare
+  `pvr_vertbuf_tail(list)` instead. A hash of the vertices needs them in RAM:
+  the vertex DMA buffer has them, while a renderer that writes straight to the
+  TA has to be pointed at a RAM buffer for the measuring run.
 - `enj_render_lists_clear()` drops everything queued, for a frame abandoned
   half way.
 - `enj_render_palette_mode_set(fmt)` changes the PVR palette format once the
