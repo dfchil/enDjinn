@@ -83,6 +83,33 @@ void test_cycle_break_is_deterministic() {
   assert(diagnostics.cycle_breaks == 1u);
 }
 
+/* A HUD panel (3) over a face of a far depth cycle (0, 1, 2) and the panel's
+ * text (4), as deep as the panel and drawn after it. The text must not jump
+ * the panel while the cycle waits to be broken. */
+void test_cycle_does_not_reorder_independent_faces() {
+  const std::vector<float> average_depth = {0.3f, 0.2f, 0.1f, 1.0f, 1.0f};
+  const std::vector<std::vector<size_t>> outgoing = {
+      {1u, 3u}, {2u}, {0u}, {}, {}};
+  translucent_sort::Diagnostics diagnostics{};
+  const std::vector<size_t> order =
+      translucent_sort::detail::sort_dependency_graph(
+          average_depth, outgoing, diagnostics);
+  assert((order == std::vector<size_t>{2u, 0u, 1u, 3u, 4u}));
+  assert(diagnostics.cycle_breaks == 1u);
+}
+
+/* Two separate cycles: each is broken on its own, the farther first. */
+void test_separate_cycles_break_separately() {
+  const std::vector<float> average_depth = {0.5f, 0.6f, 0.1f, 0.2f};
+  const std::vector<std::vector<size_t>> outgoing = {{1u}, {0u}, {3u}, {2u}};
+  translucent_sort::Diagnostics diagnostics{};
+  const std::vector<size_t> order =
+      translucent_sort::detail::sort_dependency_graph(
+          average_depth, outgoing, diagnostics);
+  assert((order == std::vector<size_t>{2u, 3u, 0u, 1u}));
+  assert(diagnostics.cycle_breaks == 2u);
+}
+
 void test_pathological_count_uses_bounded_fallback() {
   const QueuedPrimitive primitive = triangle(
       0.0f, 0.0f, 0.5f, 1.0f, 0.0f, 0.5f, 0.0f, 1.0f, 0.5f);
@@ -101,6 +128,8 @@ int main() {
   test_disjoint_and_shared_edges_are_unconstrained();
   test_intersecting_depth_planes_are_unordered();
   test_cycle_break_is_deterministic();
+  test_cycle_does_not_reorder_independent_faces();
+  test_separate_cycles_break_separately();
   test_pathological_count_uses_bounded_fallback();
   std::puts("translucent_sort_test: ok");
   return 0;
