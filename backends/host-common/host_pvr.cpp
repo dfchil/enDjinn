@@ -53,6 +53,8 @@ struct HeaderState {
   bool depth_write{true};
   pvr_depthcmp_mode_t depth_cmp{PVR_DEPTHCMP_GREATER};
   bool alpha_cutout{};
+  uint32_t blend_src{PVR_BLEND_SRCALPHA};
+  uint32_t blend_dst{PVR_BLEND_INVSRCALPHA};
 };
 
 alignas(32) std::array<uint8_t, 96> g_dr_packet{};
@@ -103,6 +105,8 @@ void copy_header_state(enj_host_pvr::QueuedPrimitive &primitive) {
   primitive.depth_write = g_header.depth_write;
   primitive.depth_cmp = g_header.depth_cmp;
   primitive.alpha_cutout = g_header.alpha_cutout;
+  primitive.blend_src = g_header.blend_src;
+  primitive.blend_dst = g_header.blend_dst;
   primitive.textured = g_header.textured;
   primitive.texture = g_header.texture;
   primitive.texture_format = g_header.format;
@@ -230,6 +234,8 @@ void queue_modifier_volume(const pvr_modifier_vol_t &first, const void *tail) {
   primitive.depth_test = true;
   primitive.depth_write = false;
   primitive.depth_cmp = PVR_DEPTHCMP_GREATER;
+  primitive.blend_src = PVR_BLEND_SRCALPHA;
+  primitive.blend_dst = PVR_BLEND_INVSRCALPHA;
   primitive.modifier_receiver = false;
   primitive.modifier_volume = true;
   primitive.modifier_volume_last = g_header.modifier_volume_last;
@@ -649,6 +655,17 @@ void dr_commit(void *ptr) {
   g_header.flat = (header->mode1 & PC_ENDJINN_PVR_HEADER_FLAT) != 0u;
   g_header.alpha_cutout =
       (header->mode1 & PC_ENDJINN_PVR_HEADER_ALPHA_CUTOUT) != 0u;
+  /* KOS's blend factors. A header compiled before they were carried has no
+   * BLEND bit and gets KOS's translucent default. */
+  if ((header->mode1 & PC_ENDJINN_PVR_HEADER_BLEND) != 0u) {
+    g_header.blend_src =
+        (header->mode1 >> PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT) & 7u;
+    g_header.blend_dst =
+        (header->mode1 >> PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT) & 7u;
+  } else {
+    g_header.blend_src = PVR_BLEND_SRCALPHA;
+    g_header.blend_dst = PVR_BLEND_INVSRCALPHA;
+  }
   /* KOS's depth compare (m1.depth_cmp). NEVER, which no program asks for,
    * stands for a header compiled before the field existed: GREATER, KOS's
    * default. ALWAYS (or the legacy flag) tests nothing. */

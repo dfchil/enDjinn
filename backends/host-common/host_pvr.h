@@ -26,6 +26,10 @@ struct QueuedPrimitive {
   bool depth_write;
   pvr_depthcmp_mode_t depth_cmp;
   bool alpha_cutout;
+  /* KOS blend factors (PVR_BLEND_*), source and destination. The backends
+   * apply them to the translucent list only. */
+  uint32_t blend_src;
+  uint32_t blend_dst;
   bool textured;
   pvr_ptr_t texture;
   uint32_t texture_format;
@@ -47,6 +51,42 @@ constexpr uint32_t texture_env(uint32_t mode) { return mode & 3u; }
 constexpr uint32_t texture_clamp(uint32_t mode) { return (mode >> 2u) & 3u; }
 constexpr uint32_t texture_flip(uint32_t mode) { return (mode >> 4u) & 3u; }
 constexpr uint32_t texture_offset_bit = 64u;
+
+/* A PVR blend factor as a backend sees it. On the PVR, factors 2 and 3 mean
+ * "the other colour": the destination's colour when used as the source factor,
+ * the source's colour when used as the destination factor. */
+enum class BlendFactor : uint32_t {
+  zero,
+  one,
+  src_color,
+  one_minus_src_color,
+  dst_color,
+  one_minus_dst_color,
+  src_alpha,
+  one_minus_src_alpha,
+  dst_alpha,
+  one_minus_dst_alpha,
+};
+
+constexpr BlendFactor blend_factor(uint32_t pvr_factor, bool source) {
+  switch (pvr_factor & 7u) {
+  case 0u: return BlendFactor::zero;
+  case 1u: return BlendFactor::one;
+  case 2u: return source ? BlendFactor::dst_color : BlendFactor::src_color;
+  case 3u:
+    return source ? BlendFactor::one_minus_dst_color
+                  : BlendFactor::one_minus_src_color;
+  case 4u: return BlendFactor::src_alpha;
+  case 5u: return BlendFactor::one_minus_src_alpha;
+  case 6u: return BlendFactor::dst_alpha;
+  default: return BlendFactor::one_minus_dst_alpha;
+  }
+}
+
+/* KOS's translucent default, SRCALPHA / INVSRCALPHA. */
+constexpr bool blend_is_default(uint32_t src, uint32_t dst) {
+  return src == PVR_BLEND_SRCALPHA && dst == PVR_BLEND_INVSRCALPHA;
+}
 
 struct DecodedMip {
   uint32_t width;

@@ -5,15 +5,21 @@
 
 namespace {
 
-void submit_triangle(bool alpha_cutout, float x) {
-  pvr_poly_cxt_t context{};
-  pvr_poly_cxt_col(&context, PVR_LIST_OP_POLY);
-  context.gen.culling = PVR_CULLING_NONE;
-  context.gen.alpha = alpha_cutout ? 1u : 0u;
-  auto *header = static_cast<pvr_poly_hdr_t *>(enj_host_pvr::dr_target());
-  pvr_poly_compile(header, &context);
-  enj_host_pvr::dr_commit(header);
+using enj_host_pvr::BlendFactor;
+using enj_host_pvr::blend_factor;
 
+/* 2 and 3 are the other side's colour. */
+static_assert(blend_factor(PVR_BLEND_DESTCOLOR, true) == BlendFactor::dst_color);
+static_assert(blend_factor(PVR_BLEND_DESTCOLOR, false) == BlendFactor::src_color);
+static_assert(blend_factor(PVR_BLEND_INVDESTCOLOR, true) ==
+              BlendFactor::one_minus_dst_color);
+static_assert(blend_factor(PVR_BLEND_INVDESTCOLOR, false) ==
+              BlendFactor::one_minus_src_color);
+static_assert(blend_factor(PVR_BLEND_ONE, false) == BlendFactor::one);
+static_assert(blend_factor(PVR_BLEND_INVDESTALPHA, true) ==
+              BlendFactor::one_minus_dst_alpha);
+
+void submit_vertices(float x) {
   for (int i = 0; i < 3; i++) {
     auto *vertex = static_cast<pvr_vertex_t *>(enj_host_pvr::dr_target());
     *vertex = {i == 2 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX,
@@ -22,6 +28,37 @@ void submit_triangle(bool alpha_cutout, float x) {
                0.5f, 0.0f, 0.0f, 0xffffffffu, 0u};
     enj_host_pvr::dr_commit(vertex);
   }
+}
+
+void submit_header(pvr_list_t list, bool alpha_cutout, int blend_src,
+                   int blend_dst, bool strip_blend_bit = false) {
+  pvr_poly_cxt_t context{};
+  pvr_poly_cxt_col(&context, list);
+  context.gen.culling = PVR_CULLING_NONE;
+  context.gen.alpha = alpha_cutout ? 1u : 0u;
+  if (blend_src >= 0) {
+    context.blend.src = blend_src;
+    context.blend.dst = blend_dst;
+  }
+  auto *header = static_cast<pvr_poly_hdr_t *>(enj_host_pvr::dr_target());
+  pvr_poly_compile(header, &context);
+  if (strip_blend_bit) {
+    /* A header compiled before the blend bits were carried. */
+    header->mode1 &= ~PC_ENDJINN_PVR_HEADER_BLEND_MASK;
+  }
+  enj_host_pvr::dr_commit(header);
+}
+
+void submit_triangle(bool alpha_cutout, float x) {
+  submit_header(PVR_LIST_OP_POLY, alpha_cutout, -1, -1);
+  submit_vertices(x);
+}
+
+void submit_translucent(int blend_src, int blend_dst, float x,
+                        bool strip_blend_bit = false) {
+  submit_header(PVR_LIST_TR_POLY, false, blend_src, blend_dst,
+                strip_blend_bit);
+  submit_vertices(x);
 }
 
 }  // namespace
@@ -38,5 +75,30 @@ int main() {
   assert(frame.batches[1].alpha_cutout);
   assert(frame.batches[0].vertex_count == 3u);
   assert(frame.batches[1].vertex_count == 3u);
+  /* KOS's defaults: the opaque lists replace, the others blend by alpha. */
+  assert(frame.batches[0].blend_src == PVR_BLEND_ONE);
+  assert(frame.batches[0].blend_dst == PVR_BLEND_ZERO);
+
+  /* Translucent batches split where the blend factors change; a header with
+   * no blend bits gets the translucent default. */
+  enj_host_pvr::scene_begin();
+  enj_host_pvr::list_begin(PVR_LIST_TR_POLY);
+  submit_translucent(-1, -1, 10.0f);
+  submit_translucent(PVR_BLEND_ONE, PVR_BLEND_ONE, 40.0f);
+  submit_translucent(PVR_BLEND_ONE, PVR_BLEND_ONE, 70.0f);
+  submit_translucent(PVR_BLEND_DESTCOLOR, PVR_BLEND_ZERO, 100.0f);
+  submit_translucent(PVR_BLEND_ONE, PVR_BLEND_ONE, 130.0f, true);
+
+  const auto &blended = web_endjinn::build_frame({640, 480}, false, false);
+  assert(blended.batches.size() == 4u);
+  assert(blended.batches[0].blend_src == PVR_BLEND_SRCALPHA);
+  assert(blended.batches[0].blend_dst == PVR_BLEND_INVSRCALPHA);
+  assert(blended.batches[1].blend_src == PVR_BLEND_ONE);
+  assert(blended.batches[1].blend_dst == PVR_BLEND_ONE);
+  assert(blended.batches[1].vertex_count == 6u);
+  assert(blended.batches[2].blend_src == PVR_BLEND_DESTCOLOR);
+  assert(blended.batches[2].blend_dst == PVR_BLEND_ZERO);
+  assert(blended.batches[3].blend_src == PVR_BLEND_SRCALPHA);
+  assert(blended.batches[3].blend_dst == PVR_BLEND_INVSRCALPHA);
   return 0;
 }

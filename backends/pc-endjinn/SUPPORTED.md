@@ -38,6 +38,13 @@ the selected backend owns SDL, Vulkan, and host input details.
 - opaque (`PVR_LIST_OP_POLY`) depth-tested, depth-writing draws
 - punch-through (`PVR_LIST_PT_POLY`) depth-writing draws with alpha cutoff
 - translucent (`PVR_LIST_TR_POLY`) alpha blending without depth writes
+- the context's blend factors (`blend.src` / `blend.dst`, all eight
+  `PVR_BLEND_*` values) on translucent draws, e.g. additive `ONE` / `ONE`.
+  Factors 2 and 3 are the other side's colour, as on the PVR. The factors
+  blend the colour channels; alpha keeps the default blend. Opaque and
+  punch-through draws ignore them. A pair other than the default
+  `SRCALPHA` / `INVSRCALPHA` gets its Vulkan pipeline when it is first drawn.
+  web-enDjinn does the same with `glBlendFuncSeparate`
 - overlap-aware back-to-front translucent sorting when PVR autosort is enabled,
   with stable average-depth fallback for intersecting or cyclic geometry
 - submission-order translucent drawing when PVR autosort is disabled
@@ -116,7 +123,9 @@ that a Dreamcast controller would report.
 
 ## Not Implemented Yet
 
-- PVR culling modes and complete depth, blend, fog, and material-state decoding
+- PVR culling modes and complete depth, fog, and material-state decoding
+- blend factors on the opaque and punch-through lists, and the blend source
+  and destination select (accumulation buffers)
 - PVR bump-map lighting semantics
 - tile-accurate Dreamcast translucent sorting for intersecting/cyclic geometry
 - configurable controller mappings and VMU LCD output

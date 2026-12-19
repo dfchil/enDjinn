@@ -148,6 +148,10 @@ const FrameDrawData &build_frame(const vid_mode_t &video_mode,
                             primitive->depth_cmp &&
                         g_frame.batches.back().alpha_cutout ==
                             primitive->alpha_cutout &&
+                        g_frame.batches.back().blend_src ==
+                            primitive->blend_src &&
+                        g_frame.batches.back().blend_dst ==
+                            primitive->blend_dst &&
                         g_frame.batches.back().textured == primitive->textured &&
                         g_frame.batches.back().texture == primitive->texture &&
                         g_frame.batches.back().texture_format ==
@@ -177,6 +181,8 @@ const FrameDrawData &build_frame(const vid_mode_t &video_mode,
         batch.depth_write = primitive->depth_write;
         batch.depth_cmp = primitive->depth_cmp;
         batch.alpha_cutout = primitive->alpha_cutout;
+        batch.blend_src = primitive->blend_src;
+        batch.blend_dst = primitive->blend_dst;
         batch.textured = primitive->textured;
         batch.texture = primitive->texture;
         batch.texture_format = primitive->texture_format;
