@@ -151,6 +151,15 @@ void enj_video_set_reset_callback(void (*callback)(void *data), void *data) {
   video_reset_data = data;
 }
 
+/* PVR registers pvr_init() leaves as the program before set them. KOS never
+ * writes OBJECT_CLIP, which culls polygons by depth: a program before had
+ * left it at 0.05, and most of a scene's translucent polygons went missing. */
+static void pvr_registers_reset(void) {
+#ifdef __DREAMCAST__
+  PVR_SET(PVR_OBJECT_CLIP, 0);
+#endif
+}
+
 int enj_video_set_fsaa(int enabled) {
   enj_state_t *state = enj_state_get();
 
@@ -170,6 +179,7 @@ int enj_video_set_fsaa(int enabled) {
     ENJ_DEBUG_PRINT("pvr_init failed switching FSAA.\n");
     return -1;
   }
+  pvr_registers_reset();
   pvr_set_bg_color(state->video.bg_color.r / 255.0f,
                    state->video.bg_color.g / 255.0f,
                    state->video.bg_color.b / 255.0f);
@@ -202,6 +212,7 @@ int enj_state_startup(void) {
     ENJ_DEBUG_PRINT("pvr_init failed.\n");
     return -1;
   }
+  pvr_registers_reset();
   pvr_set_bg_color(state->video.bg_color.r / 255.0f,
                    state->video.bg_color.g / 255.0f,
                    state->video.bg_color.b / 255.0f);
