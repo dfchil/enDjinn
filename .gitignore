@@ -45,6 +45,11 @@ tests/translucent_sort_test
 tests/web_frame_test
 tests/render_hooks_test
 tests/render_hooks_test_off
+tests/splash_preview
+tests/splash_preview.mp4
 
 # Machine settings and PixelFX login, see environ.local.sh.example
 environ.local.sh
+
+# Python byte code
+__pycache__/
