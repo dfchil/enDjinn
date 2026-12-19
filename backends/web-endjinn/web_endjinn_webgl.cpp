@@ -975,6 +975,8 @@ namespace web_endjinn {
 
 vid_mode_t *video_mode() { return &g_video_mode; }
 
+void pvr_set_presort_mode(bool presort) { g_translucent_autosort = !presort; }
+
 uint64_t timer_ns_gettime64() {
   const uint64_t counter = SDL_GetPerformanceCounter();
   const uint64_t frequency = SDL_GetPerformanceFrequency();

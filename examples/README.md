@@ -127,3 +127,8 @@ Demonstrates conversion, loading, and playback of `.dca` sound-effect assets.
 <div>
 <img style="height:220px" src="../docs/img/examples/enj_sounds.png" alt="enj_sounds example screen" />
 </div>
+
+## enj_splash
+
+Shows [enDjinn's splash screen](../docs/splash.md) over the main mode, which
+offers it again on START. START or A skips it.

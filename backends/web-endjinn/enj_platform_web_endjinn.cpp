@@ -26,6 +26,7 @@ void pvr_shutdown(void) { web_endjinn::pvr_shutdown(); }
 void pvr_set_bg_color(float r, float g, float b) {
   web_endjinn::pvr_set_bg_color(r, g, b);
 }
+void pvr_set_presort_mode(bool presort) { web_endjinn::pvr_set_presort_mode(presort); }
 void pvr_wait_ready(void) {}
 void pvr_scene_begin(void) { web_endjinn::pvr_scene_begin(); }
 void pvr_scene_finish(void) { web_endjinn::pvr_scene_finish(); }

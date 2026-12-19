@@ -365,6 +365,9 @@ uint32_t enj_host_pvr_register_modifier_texture(
 int pvr_init(const pvr_init_params_t *params);
 void pvr_shutdown(void);
 void pvr_set_bg_color(float r, float g, float b);
+/* Presorted (true): the translucent list is drawn in the order it was sent,
+ * from the next frame on; false sorts it by depth again. */
+void pvr_set_presort_mode(bool presort);
 void pvr_wait_ready(void);
 void pvr_scene_begin(void);
 void pvr_scene_finish(void);

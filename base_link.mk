@@ -215,6 +215,17 @@ endif
 
 OBJS += $(shell find ${ENJ_CODEDIR} -name '*.c' -not -path "./.git/*" |sed -e 's,\.\(.*\).c,$(ENJ_BUILDDIR)\1.o,g')
 
+# A program that uses AICAflow sets ENJ_AICAFLOW_DIR to its AICAflow
+# checkout, with driver/splash and driver/sh4 built: the splash's AICAflow
+# sound (addons/aicaflow, <enDjinn/enj_splash_aicaflow.h>) is built in, with
+# AICAflow's headers, and its splash and host libraries are linked.
+ifneq ($(ENJ_AICAFLOW_DIR),)
+OBJS += $(patsubst ${ENJDIR}%.c,$(ENJ_BUILDDIR)/enDjinn/%.o,$(sort $(wildcard ${ENJDIR}addons/aicaflow/*.c)))
+ENJ_INCLUDES += -I$(ENJ_AICAFLOW_DIR)/driver/splash/include -I$(ENJ_AICAFLOW_DIR)/driver/sh4/include \
+	-I$(ENJ_AICAFLOW_DIR)/driver/include -I$(ENJ_AICAFLOW_DIR)/driver/format/include
+ENJ_LDLIBS += $(ENJ_AICAFLOW_DIR)/driver/splash/libaicaflow_splash.a $(ENJ_AICAFLOW_DIR)/driver/sh4/libaicaflow_host.a
+endif
+
 # The enDjinn runtime goes into a static library that is linked after the
 # application, so an application only gets the modules it references (and the
 # modules those reference). gcc-ar adds the LTO symbol index that -flto
