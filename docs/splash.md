@@ -62,15 +62,51 @@ enDjinn plays no sound for the splash itself. `.sound` points at an
 skip fades out, and `unload` from `enj_splash_end()`. The splash lets the
 sound ring out for up to 1.5 seconds after the picture.
 
-[AICAflow](https://github.com/dfchil/AICAflow) has one made for it, timed
-to the picture, in its splash library (`<aicaflow/endjinn_splash.h>`): the
-engine chugging at the lamp's own crank speed, the smoke swirling up and
-landing as the logo with a gong and glints, ringing on in a hall:
+enDjinn has a sound made for it, timed to the picture and played by
+[AICAflow](https://github.com/dfchil/AICAflow)'s splash sound player
+(`<aicaflow/splash_sound.h>`): the engine chugging at the lamp's own crank
+speed, the smoke swirling up and landing as the logo with a gong and
+glints, ringing on in a hall. It is in `addons/aicaflow`, outside the
+library, and a Dreamcast program that uses AICAflow builds it in by setting
+`ENJ_AICAFLOW_DIR` to its AICAflow checkout in `local.cfg.mk`, with
+AICAflow's `driver/splash` and `driver/sh4` built:
+
+```make
+ENJ_AICAFLOW_DIR := path/to/AICAflow
+```
+
+`base_link.mk` then adds AICAflow's headers and links its splash and host
+libraries. The program hands the sound to the splash:
 
 ```c
-static const enj_splash_sound_t sound = AFX_ENDJINN_SPLASH_SOUND;
-options.sound = &sound;
+#include <enDjinn/enj_splash_aicaflow.h>
+
+options.sound = &enj_splash_aicaflow_sound;
 ```
+
+It installs its own DSP program and loads a bank (75 KB) and a flow
+(18 KB), all freed again when the splash ends; install the program's own
+DSP scene afterwards. What it is made of:
+
+- **Bank**: a struck steel plate, 0.7 s at 22.05 kHz, made by modal
+  synthesis: twenty partials at a plate's inharmonic ratios to A3, each a
+  slightly detuned pair so that it beats, the higher ones dying sooner,
+  after a click of noise; a music box tine, 0.8 s, three cantilever modes
+  over A5; a noise loop (8 KB, 8-bit); and a saw and a sine cycle. Played
+  higher and with short envelopes, the plate is also the engine's ticks, the
+  sparks and the blink; played low and long, the gongs.
+- **Flow**: 2349 events, 18 KB, on 22 channels. The engine's chugs follow
+  the scene's `lamp_hz`, integrated a millisecond at a time; the smoke's
+  events run `ENJ_SPLASH_LAMP_PRE` (0.8 s) after the lamp's.
+- **DSP**: AICAflow's splash room and resonators in a bigger hall, the combs
+  on D3, A3 and D4. The lamp's clank, the landing's gong and the glints go
+  to the combs, and the gongs and the air all to the room, so they ring on
+  after the logo lands.
+
+[`tools/splash/splash_sound.c`](../tools/splash/splash_sound.c) writes it
+with AICAforge's event compiler; `tools/splash/splash_sound.sh AICAFLOW_DIR`
+builds and runs it and writes `addons/aicaflow/enj_splash_sound_assets.c`
+and `.h`, the bank and flow as C arrays.
 
 AICAflow loads its own firmware onto the AICA. A program that uses it sets
 `flags.no_snd_init` before `enj_state_startup()`. Otherwise the startup loads

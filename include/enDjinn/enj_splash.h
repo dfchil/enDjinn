@@ -6,9 +6,9 @@
  * anti-aliased vector shapes; the smoke is puffs of one 64x64 texture it
  * makes itself (8 KB of VRAM). No files.
  *
- * enDjinn plays no sound for it; a program gives it one through .sound.
- * AICAflow's driver/splash has one timed to the picture
- * (AFX_ENDJINN_SPLASH_SOUND in <aicaflow/endjinn_splash.h>).
+ * It plays no sound of its own; a program gives it one through .sound.
+ * enDjinn has one timed to the picture, played by AICAflow
+ * (enj_splash_aicaflow_sound in <enDjinn/enj_splash_aicaflow.h>).
  *
  * In an enDjinn program, after enj_state_startup():
  *
