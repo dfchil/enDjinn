@@ -152,11 +152,11 @@ void enj_video_set_reset_callback(void (*callback)(void *data), void *data) {
 }
 
 /* PVR registers pvr_init() leaves as the program before set them. KOS never
- * writes OBJECT_CLIP, which culls polygons by depth: a program before had
- * left it at 0.05, and most of a scene's translucent polygons went missing. */
+ * writes OBJECT_CLIP (Sega's FPU_CULL_VAL). Sega's Holly notes strongly
+ * recommend a value other than 0; 1.0f is what a retail program left there. */
 static void pvr_registers_reset(void) {
 #ifdef __DREAMCAST__
-  PVR_SET(PVR_OBJECT_CLIP, 0);
+  PVR_SET(PVR_OBJECT_CLIP, 0x3f800000); /* 1.0f */
 #endif
 }
 
