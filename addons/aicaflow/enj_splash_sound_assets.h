@@ -7,7 +7,7 @@
 
 extern const uint8_t enj_splash_sound_bank[75408];
 extern const uint32_t enj_splash_sound_bank_bytes;
-extern const uint8_t enj_splash_sound_flow[17516];
+extern const uint8_t enj_splash_sound_flow[17524];
 extern const uint32_t enj_splash_sound_flow_bytes;
 
 #endif

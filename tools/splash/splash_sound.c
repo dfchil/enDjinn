@@ -12,10 +12,11 @@
  *   800 on      the smoke, on its own timeline LAMP_PRE later: low air under
  *               it all and a deep D swelling into the logo, the smoke's
  *               swirl circling faster as it climbs, the pull into the logo;
- *   2800        it lands: a boom, a whump, a soft gong, glints on D;
+ *   2800        it lands: a boom, a whump, a soft gong;
  *   2800-3370   the tail's pixels shot out as sparks, ticking into place;
  *   2850-4200   the smoke lifts off: a breath of air over a bowed gong;
  *   3300        the eyes open: a glint sweeping up;
+ *   3650-4060   the smoke gone, the word comes in to a run of glints on D;
  *   4250        the blink: two ticks.
  *
  * Metal is a plate struck once and a music box's tine, both by modal
@@ -293,15 +294,16 @@ static void smoke(void) {
   swept_noise(600u, 1400u, 1.0, 22u, 11u, (sweep_t){swirl1_cut, swirl_db, swirl1_pan}, 12u);
   swept_noise(650u, 1350u, 1.0, 22u, 11u, (sweep_t){swirl2_cut, swirl_db, swirl2_pan}, 12u);
   swept_noise(1550u, 440u, 1.0, 6u, 12u, (sweep_t){pull_cut, pull_db, centre}, 8u);
-  /* 2.0: it lands: a boom, a low whump, a soft gong and a shimmer of glints
-   * on D's harmonics. */
+  /* 2.0: it lands: a boom, a low whump and a soft gong. At 2.85, the smoke
+   * gone, a shimmer of glints on D's harmonics, a letter of the word on
+   * each (TEXT_IN in code/enj_splash_scene.c). */
   thump(2000u, 40.0, 17.0);
   play((note_t){Z_NOISE, 2000u, 300u, ratio_word(0.5), 20.0, 8u, 12u, 0, env_ad(31u, 17u, 0u), cutoff_word(400.0),
                 200});
   play((note_t){Z_PLATE, 2005u, 1600u, plate_word(73.4), 27.0, LPOFF, 12u, 0, 0, 0, 900});
   static const double glint[] = {86, 93, 98, 102, 105, 98, 93, 105, 102, 98};
   for (unsigned k = 0; k < sizeof(glint) / sizeof(glint[0]); ++k)
-    play((note_t){Z_TINE, 2030u + 45u * k + (unsigned)lround(15.0 * jitter()), 300u, tine_word(midi(glint[k])),
+    play((note_t){Z_TINE, 2850u + 45u * k + (unsigned)lround(15.0 * jitter()), 300u, tine_word(midi(glint[k])),
                   32.0 + 1.2 * k, LPOFF, 10u, (int)lround(10.0 * jitter()), 0, 0, 500});
   /* The smoke lifting off, 2.05 to 3.4 s: a deep breath of air rising, and
    * a low gong bowed into life under it, both washing out in the hall. */

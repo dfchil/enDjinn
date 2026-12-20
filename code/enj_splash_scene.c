@@ -38,9 +38,10 @@
 #define CELL 24.0f
 /* The crank's angle every millisecond up to here. */
 #define CRANK_STEPS 2600
-/* The word's first letter starts to come in, on the smoke's timeline: with
- * the sound's run of glints (tines 45 ms apart from 2.03), a letter each. */
-#define TEXT_IN 2.03f
+/* The word's first letter starts to come in, on the smoke's timeline, once
+ * the smoke has gone: with the sound's run of glints (tines 45 ms apart from
+ * 2.85), a letter each. */
+#define TEXT_IN 2.85f
 /* The puffs leave on the strokes' rhythm, this far apart. */
 #define SMOKE_FROM 0.12f  /* the first puff leaves the spout */
 #define SMOKE_SPAN 0.95f  /* and the stream runs this long */
@@ -647,8 +648,8 @@ void enj_splash_scene_build(enj_splash_scene_t *scene, float t, float out) {
   scene->logo_shown = solid > 0.0f;
   if (scene->logo_shown) {
     enj_splash_frame_build(&scene->logo, &p, scene->screen);
-    /* The word comes in letter by letter as the figure lands, on the
-     * glints. */
+    /* The word comes in letter by letter once the smoke has gone, on the
+     * glints: the PVR then has no smoke to fill over it either. */
     for (int n = 0; n < PIECES; n++) {
       const enj_splash_piece_t *pc = &enj_splash_art_pieces[n];
       const float word = pc->role == ENJ_SPLASH_ROLE_LETTER ? smooth((st - TEXT_IN - 0.05f * (float)pc->item) / 0.3f) : 1.0f;
