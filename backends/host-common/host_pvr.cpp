@@ -55,6 +55,7 @@ struct HeaderState {
   bool alpha_cutout{};
   uint32_t blend_src{PVR_BLEND_SRCALPHA};
   uint32_t blend_dst{PVR_BLEND_INVSRCALPHA};
+  uint32_t acc2{};
 };
 
 alignas(32) std::array<uint8_t, 96> g_dr_packet{};
@@ -107,6 +108,7 @@ void copy_header_state(enj_host_pvr::QueuedPrimitive &primitive) {
   primitive.alpha_cutout = g_header.alpha_cutout;
   primitive.blend_src = g_header.blend_src;
   primitive.blend_dst = g_header.blend_dst;
+  primitive.acc2 = g_header.acc2;
   primitive.textured = g_header.textured;
   primitive.texture = g_header.texture;
   primitive.texture_format = g_header.format;
@@ -235,6 +237,7 @@ void queue_modifier_volume(const pvr_modifier_vol_t &first, const void *tail) {
   primitive.depth_cmp = PVR_DEPTHCMP_GREATER;
   primitive.blend_src = PVR_BLEND_SRCALPHA;
   primitive.blend_dst = PVR_BLEND_INVSRCALPHA;
+  primitive.acc2 = 0u;
   primitive.modifier_receiver = false;
   primitive.modifier_volume = true;
   primitive.modifier_volume_last = g_header.modifier_volume_last;
@@ -641,7 +644,15 @@ void dr_commit(void *ptr) {
   g_header.format = header->mode2;
   g_header.width = header->mode3 & 0xffffu;
   g_header.height = header->mode3 >> 16u;
-  g_header.filter = static_cast<pvr_filter_mode_t>(header->oargb);
+  g_header.filter = static_cast<pvr_filter_mode_t>(
+      header->oargb & PC_ENDJINN_PVR_HEADER_FILTER_MASK);
+  g_header.acc2 =
+      ((header->oargb & PC_ENDJINN_PVR_HEADER_ACC2_DST) != 0u
+           ? enj_host_pvr::acc2_dst
+           : 0u) |
+      ((header->oargb & PC_ENDJINN_PVR_HEADER_ACC2_SRC) != 0u
+           ? enj_host_pvr::acc2_src
+           : 0u);
   g_header.texture_mode =
       ((header->mode1 >> PC_ENDJINN_PVR_HEADER_ENV_SHIFT) & 3u) |
       (((header->mode1 >> PC_ENDJINN_PVR_HEADER_CLAMP_SHIFT) & 3u) << 2u) |

@@ -52,6 +52,7 @@ struct DrawBatch {
     bool alpha_cutout;
     uint32_t blend_src;  // PVR_BLEND_*; applied to PVR_LIST_TR_POLY only
     uint32_t blend_dst;
+    uint32_t acc2;       // enj_host_pvr::acc2_*; PVR_LIST_TR_POLY only
 };
 
 struct FrameDrawData {

@@ -163,7 +163,8 @@ FrameDrawData build_frame_draw_data(const vid_mode_t &video_mode,
                 frame.batches.back().modifier_mode == primitive->modifier_mode &&
                 frame.batches.back().alpha_cutout == primitive->alpha_cutout &&
                 frame.batches.back().blend_src == primitive->blend_src &&
-                frame.batches.back().blend_dst == primitive->blend_dst;
+                frame.batches.back().blend_dst == primitive->blend_dst &&
+                frame.batches.back().acc2 == primitive->acc2;
             if (!same_batch) {
                 DrawBatch batch{};
                 batch.list = list;
@@ -187,6 +188,7 @@ FrameDrawData build_frame_draw_data(const vid_mode_t &video_mode,
                 batch.alpha_cutout = primitive->alpha_cutout;
                 batch.blend_src = primitive->blend_src;
                 batch.blend_dst = primitive->blend_dst;
+                batch.acc2 = primitive->acc2;
                 const uint32_t pixel_format =
                     (primitive->texture_format >> 27u) & 7u;
                 batch.palette_base = pixel_format == PVR_PIXEL_MODE_PAL_4BPP

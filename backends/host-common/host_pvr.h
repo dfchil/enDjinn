@@ -39,6 +39,9 @@ struct QueuedPrimitive {
    * apply them to the translucent list only. */
   uint32_t blend_src;
   uint32_t blend_dst;
+  /* The secondary accumulation buffer (acc2_dst, acc2_src below). The
+   * backends apply it to the translucent list only. */
+  uint32_t acc2;
   bool textured;
   pvr_ptr_t texture;
   uint32_t texture_format;
@@ -91,6 +94,14 @@ constexpr BlendFactor blend_factor(uint32_t pvr_factor, bool source) {
   default: return BlendFactor::one_minus_dst_alpha;
   }
 }
+
+/* The PVR's secondary accumulation buffer, from a header's blend.dst_enable
+ * and src_enable. acc2_dst: the polygon blends into it instead of the frame
+ * ("other colour" is then its colour); acc2_src: its colour is the blend's
+ * source instead of the polygon's. Both at once change nothing, as on the
+ * console. */
+constexpr uint32_t acc2_dst = 1u;
+constexpr uint32_t acc2_src = 2u;
 
 /* KOS's translucent default, SRCALPHA / INVSRCALPHA. */
 constexpr bool blend_is_default(uint32_t src, uint32_t dst) {

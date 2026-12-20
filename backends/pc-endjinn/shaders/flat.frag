@@ -4,6 +4,10 @@ layout(location = 0) in vec4 frag_color;
 layout(location = 1) in vec2 frag_uv;
 layout(location = 3) in vec4 frag_offset;
 layout(location = 0) out vec4 out_color;
+/* The same colour for the PVR's secondary accumulation buffer (acc2): the
+ * pipeline's write masks choose where it goes. */
+layout(location = 1) out vec4 out_acc2;
+layout(input_attachment_index = 0, set = 1, binding = 0) uniform subpassInput acc2_buffer;
 layout(set = 0, binding = 0) uniform sampler2D color_texture;
 layout(set = 0, binding = 1) uniform usampler2D index_texture;
 layout(set = 0, binding = 2) uniform sampler2D palette_texture;
@@ -15,7 +19,7 @@ layout(push_constant) uniform TextureState {
     uint texture_mode; /* env in bits 0-1, UV clamp 2-3, UV flip 4-5 (U = 2, V = 1) */
     uint modifier_count;
     uint modifier_area;
-    uint reserved0;
+    uint acc2_source; /* 1: the blend's source is the acc2 buffer (blend.src_enable) */
     uint reserved1;
 } state;
 
@@ -86,5 +90,9 @@ vec4 texture_color()
 
 void main()
 {
-    out_color = add_offset(combine(texture_color(), frag_color));
+    vec4 color = state.acc2_source != 0u
+        ? subpassLoad(acc2_buffer)
+        : add_offset(combine(texture_color(), frag_color));
+    out_color = color;
+    out_acc2 = color;
 }

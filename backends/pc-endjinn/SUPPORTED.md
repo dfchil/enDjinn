@@ -46,6 +46,17 @@ the selected backend owns SDL, Vulkan, and host input details.
   punch-through draws ignore them. A pair other than the default
   `SRCALPHA` / `INVSRCALPHA` gets its Vulkan pipeline when it is first drawn.
   web-enDjinn does the same with `glBlendFuncSeparate`
+- the PVR's secondary accumulation buffer (`blend.dst_enable` /
+  `blend.src_enable`, TSP bits 24 and 25) on translucent draws: a second
+  colour attachment. With `dst_enable` the face blends into it and leaves
+  the frame alone; "other colour" is then the buffer's colour, and alpha
+  blends with the same factors. With `src_enable` the buffer's colour and
+  alpha are the blend's source in place of the face's. Both at once draw
+  nothing, as on the console. The buffer starts each frame cleared to zero;
+  the console's starts each tile with the previous tile's picture, so a
+  program clears it before it uses it either way. Faces that write it and
+  faces that read it are ordered by a barrier where one follows the other.
+  web-enDjinn leaves these faces out
 - overlap-aware back-to-front translucent sorting when PVR autosort is enabled,
   with stable average-depth fallback for intersecting or cyclic geometry
 - submission-order translucent drawing when PVR autosort is disabled
@@ -125,8 +136,8 @@ that a Dreamcast controller would report.
 ## Not Implemented Yet
 
 - PVR culling modes and complete depth, fog, and material-state decoding
-- blend factors on the opaque and punch-through lists, and the blend source
-  and destination select (accumulation buffers)
+- blend factors on the opaque and punch-through lists, and the
+  accumulation-buffer select on them
 - PVR bump-map lighting semantics
 - tile-accurate Dreamcast translucent sorting for intersecting/cyclic geometry
 - configurable controller mappings and VMU LCD output

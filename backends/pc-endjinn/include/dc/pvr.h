@@ -89,6 +89,10 @@ typedef enum pvr_txr_shading_mode {
 #define PVR_BLEND_INVSRCALPHA 5
 #define PVR_BLEND_DESTALPHA 6
 #define PVR_BLEND_INVDESTALPHA 7
+/* blend.src_enable / blend.dst_enable: the PVR's secondary accumulation
+ * buffer as the blend's source, or as where it blends to. */
+#define PVR_BLEND_DISABLE 0
+#define PVR_BLEND_ENABLE 1
 #define PVR_MODIFIER_OTHER_POLY 0
 #define PVR_MODIFIER_INCLUDE_LAST_POLY 1
 #define PVR_MODIFIER_EXCLUDE_LAST_POLY 2
@@ -125,6 +129,8 @@ typedef struct pvr_context_txr {
 typedef struct pvr_context_blend {
   int src;
   int dst;
+  int src_enable; /* source: the secondary accumulation buffer */
+  int dst_enable; /* destination: the secondary accumulation buffer */
 } pvr_context_blend_t;
 typedef struct pvr_context_depth {
   pvr_depthcmp_mode_t comparison;
@@ -279,6 +285,12 @@ static inline uint32_t PVR_PACK_16BIT_UV(float u, float v) {
 #define PC_ENDJINN_PVR_HEADER_BLEND 0x00100000u
 #define PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT 12u
 #define PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT 3u
+/* In the header's oargb, above the texture filter: the PVR's TSP bits 24
+ * (blend into the secondary accumulation buffer) and 25 (the secondary
+ * buffer as the blend's source), from blend.dst_enable and src_enable. */
+#define PC_ENDJINN_PVR_HEADER_FILTER_MASK 0x00ffffffu
+#define PC_ENDJINN_PVR_HEADER_ACC2_DST 0x01000000u
+#define PC_ENDJINN_PVR_HEADER_ACC2_SRC 0x02000000u
 #define PC_ENDJINN_PVR_HEADER_BLEND_MASK \
   (PC_ENDJINN_PVR_HEADER_BLEND | (0x7u << PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT) | \
    (0x7u << PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT))
@@ -491,7 +503,9 @@ static inline void pvr_sprite_compile(pvr_sprite_hdr_t *hdr,
   hdr->mode2 = (uint32_t)cxt->txr.format;
   hdr->mode3 = (uint32_t)cxt->txr.width | ((uint32_t)cxt->txr.height << 16u);
   hdr->argb = 0xffffffffu;
-  hdr->oargb = (uint32_t)cxt->txr.filter;
+  hdr->oargb = ((uint32_t)cxt->txr.filter & PC_ENDJINN_PVR_HEADER_FILTER_MASK) |
+      (cxt->blend.dst_enable ? PC_ENDJINN_PVR_HEADER_ACC2_DST : 0u) |
+      (cxt->blend.src_enable ? PC_ENDJINN_PVR_HEADER_ACC2_SRC : 0u);
   const uintptr_t base = (uintptr_t)cxt->txr.base;
   hdr->reserved[0] = (uint32_t)base;
 #if UINTPTR_MAX > UINT32_MAX
