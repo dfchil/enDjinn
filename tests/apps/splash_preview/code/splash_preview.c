@@ -4,11 +4,13 @@
 #include <pc_endjinn/capture.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 
 /* Plays enDjinn's splash on pc-endjinn a sixtieth of a second a frame,
  * whatever the host's clock does, and writes each frame to DIR/NNNN.ppm:
  *   splash_preview DIR
- * Run it with ENJ_OFFSCREEN_CAPTURE=1. */
+ * Run it with ENJ_OFFSCREEN_CAPTURE=1; SPLASH_BG=RRGGBB sets the splash's
+ * background and SPLASH_ROOM=RRGGBB its room. */
 
 static const char *dir;
 static int frame;
@@ -50,7 +52,16 @@ int main(int argc, char **argv) {
   if (enj_state_startup() != 0) {
     return 1;
   }
-  if (enj_splash_begin(NULL) != 0) {
+  enj_splash_options_t options = ENJ_SPLASH_DEFAULTS;
+  const char *bg = getenv("SPLASH_BG");
+  if (bg) {
+    options.background = (uint32_t)strtoul(bg, NULL, 16);
+  }
+  const char *room = getenv("SPLASH_ROOM");
+  if (room) {
+    options.room = (uint32_t)strtoul(room, NULL, 16);
+  }
+  if (enj_splash_begin(&options) != 0) {
     return 1;
   }
   enj_mode_t mode = {.name = "splash_preview", .mode_updater = update};

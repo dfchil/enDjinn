@@ -48,6 +48,7 @@ Clear the screen to `enj_splash_screen()` each frame.
 | `skippable` | true | `enj_splash_push()` only: START or A skips. |
 | `ready`, `user` | `NULL` | Asked every frame once the mascot is up and about to fade out; it stays up until it returns true. A skip fades out as soon as it is true. For loading behind the splash. |
 | `background` | `ENJ_SPLASH_WHITE` | The splash's own background, 0xRRGGBB. The mascot is drawn for a light one. |
+| `room` | `ENJ_SPLASH_ROOM_AUTO` | The dark room the lamp starts in, before the light comes on, 0xRRGGBB. `ENJ_SPLASH_ROOM_AUTO` dims the background: `0x161a22` on the default, black on black. |
 | `surround` | black | The screen before and after, which the splash fades in from and out to. |
 
 `ENJ_SPLASH_WHITE` and the mascot's solid colours are colours RGB565 holds
@@ -185,3 +186,5 @@ The lamp is no longer drawn once it is out of sight (from 2.3 s).
 [`tests/apps/splash_preview`](../tests/apps/splash_preview/code/splash_preview.c)
 for pc-endjinn, which plays the splash offscreen at 60 frames a second and
 saves every frame, and writes them to `tests/splash_preview.mp4`.
+`SPLASH_BG=000000 make -C tests splash-preview` previews it on another
+background, and `SPLASH_ROOM=RRGGBB` with another room.

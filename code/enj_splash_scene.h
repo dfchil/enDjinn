@@ -68,6 +68,7 @@ typedef struct {
 
   /* Set up once. */
   uint32_t background, surround;
+  uint32_t room; /* the room in the dark: the background, dimmed */
   enj_splash_cell_t *cells; /* the logo cut into squares: one puff each */
   int cell_count;
   float spiral_x, spiral_y; /* the tail's spiral, where its pixels fly out of */
@@ -76,9 +77,9 @@ typedef struct {
   int stroke_count;
 } enj_splash_scene_t;
 
-/* Allocates what the scene needs (about 140 KB) and works out the smoke's
- * cells. Returns 0, or -1 with nothing allocated. */
-int enj_splash_scene_init(enj_splash_scene_t *scene, uint32_t background, uint32_t surround);
+/* Allocates what the scene needs (about 130 KB) and works out the smoke's
+ * cells; room is options.room. Returns 0, or -1 with nothing allocated. */
+int enj_splash_scene_init(enj_splash_scene_t *scene, uint32_t background, uint32_t room, uint32_t surround);
 /* Builds the frame at t seconds, faded `out` of the way to the surround:
  * 0 not at all, 1 all the way (a skip). */
 void enj_splash_scene_build(enj_splash_scene_t *scene, float t, float out);
