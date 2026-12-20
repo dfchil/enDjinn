@@ -539,11 +539,19 @@ int enj_splash_scene_init(enj_splash_scene_t *scene, uint32_t background, uint32
   int nx = 0, ny = 0;
   if (scene->logo.x && scene->logo.y) {
     enj_splash_frame_build(&scene->logo, &p, scene->background);
-    for (unsigned i = 0; i < points; i++) {
-      x0 = fminf(x0, scene->logo.x[i]);
-      y0 = fminf(y0, scene->logo.y[i]);
-      x1 = fmaxf(x1, scene->logo.x[i]);
-      y1 = fmaxf(y1, scene->logo.y[i]);
+    /* Only the pieces the rest pose builds: the open lids are skipped, and
+     * their points hold whatever the heap held, from the program before. */
+    for (int n = 0; n < PIECES; n++) {
+      const enj_splash_piece_t *pc = &enj_splash_art_pieces[n];
+      if (!scene->logo.q[n]) {
+        continue;
+      }
+      for (unsigned i = pc->first_point; i < (unsigned)pc->first_point + pc->points; i++) {
+        x0 = fminf(x0, scene->logo.x[i]);
+        y0 = fminf(y0, scene->logo.y[i]);
+        x1 = fmaxf(x1, scene->logo.x[i]);
+        y1 = fmaxf(y1, scene->logo.y[i]);
+      }
     }
     nx = (int)ceilf((x1 - x0) / CELL) + 1;
     ny = (int)ceilf((y1 - y0) / CELL) + 1;
