@@ -6,8 +6,7 @@
 #
 # AICAFLOW_DIR is an AICAflow checkout with its dependencies fetched (make
 # dependencies there, or set AICAFORGE_DIR): the event compiler is
-# AICAforge's, the arrays are written by AICAflow's
-# driver/splash/tools/embed_assets.py. Needs a host C
+# AICAforge's; tools/splash/embed_sound.py writes the arrays. Needs a host C
 # compiler (CC, default cc) and python3. Run it from enDjinn's root.
 set -eu
 
@@ -20,7 +19,5 @@ mkdir -p "$out"
 ${CC:-cc} -std=c11 -O2 -Wall -Wextra -Werror -I"$format/include" -I"$forge/src" \
   tools/splash/splash_sound.c "$forge/src/afx_compile_c.c" "$format/src/codec.c" -lm -o "$out/splash_sound"
 "$out/splash_sound" "$out/splash.afb" "$out/splash.afx"
-python3 "$afx/driver/splash/tools/embed_assets.py" --prefix enj_splash_sound \
-  --generator tools/splash/splash_sound.c --remake tools/splash/splash_sound.sh \
-  "$out/splash.afb" "$out/splash.afx" \
+python3 tools/splash/embed_sound.py "$out/splash.afb" "$out/splash.afx" \
   addons/aicaflow/enj_splash_sound_assets.c addons/aicaflow/enj_splash_sound_assets.h

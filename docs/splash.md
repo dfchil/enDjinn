@@ -62,21 +62,20 @@ enDjinn plays no sound for the splash itself. `.sound` points at an
 skip fades out, and `unload` from `enj_splash_end()`. The splash lets the
 sound ring out for up to 1.5 seconds after the picture.
 
-enDjinn has a sound made for it, timed to the picture and played by
-[AICAflow](https://github.com/dfchil/AICAflow)'s splash sound player
-(`<aicaflow/splash_sound.h>`): the engine chugging at the lamp's own crank
-speed, the smoke swirling up and landing as the logo with a gong and
-glints, ringing on in a hall. It is in `addons/aicaflow`, outside the
-library, and a Dreamcast program that uses AICAflow builds it in by setting
-`ENJ_AICAFLOW_DIR` to its AICAflow checkout in `local.cfg.mk`, with
-AICAflow's `driver/splash` and `driver/sh4` built:
+enDjinn has a sound made for it, timed to the picture: the engine chugging
+at the lamp's own crank speed, the smoke swirling up and landing as the
+logo with a gong, the word coming in on a run of glints, all ringing on in
+a hall. It is an [AICAflow](https://github.com/dfchil/AICAflow) bank and
+flow, played once as an instance through AICAflow's public host API. It is
+in `addons/aicaflow`, outside the library, and a Dreamcast program that uses
+AICAflow builds it in by setting `ENJ_AICAFLOW_DIR` to its AICAflow
+checkout in `local.cfg.mk`, with AICAflow's `driver/sh4` built:
 
 ```make
 ENJ_AICAFLOW_DIR := path/to/AICAflow
 ```
 
-`base_link.mk` then adds AICAflow's headers and links its splash and host
-libraries. The program hands the sound to the splash:
+`base_link.mk` then adds AICAflow's headers and links its host library. The program hands the sound to the splash:
 
 ```c
 #include <enDjinn/enj_splash_aicaflow.h>
@@ -98,8 +97,9 @@ DSP scene afterwards. What it is made of:
 - **Flow**: 2349 events, 18 KB, on 22 channels. The engine's chugs follow
   the scene's `lamp_hz`, integrated a millisecond at a time; the smoke's
   events run `ENJ_SPLASH_LAMP_PRE` (0.8 s) after the lamp's.
-- **DSP**: AICAflow's splash room and resonators in a bigger hall, the combs
-  on D3, A3 and D4. The lamp's clank, the landing's gong and the glints go
+- **DSP**: a room and three resonators, damped feedback combs, built with
+  AICAflow's DSP program API in `addons/aicaflow/enj_splash_dsp.c`: a big
+  hall, the combs on D3, A3 and D4. The lamp's clank, the landing's gong and the glints go
   to the combs, and the gongs and the air all to the room, so they ring on
   after the logo lands.
 

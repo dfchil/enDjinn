@@ -58,8 +58,8 @@ filled shapes and `earcut.py` triangulates them.
 [`tools/splash/splash_sound.c`](../tools/splash/splash_sound.c) writes the
 [splash screen](splash.md)'s AICAflow sound as a bank and a flow, with
 AICAforge's event compiler. `splash_sound.sh` builds and runs it, and writes
-them as `addons/aicaflow/enj_splash_sound_assets.c` and `.h` with AICAflow's
-`embed_assets.py`. It needs an AICAflow checkout with its dependencies
+them as `addons/aicaflow/enj_splash_sound_assets.c` and `.h` with
+`embed_sound.py`. It needs an AICAflow checkout with its dependencies
 fetched (or `AICAFORGE_DIR` set), a host C compiler and Python 3:
 
 ```sh
