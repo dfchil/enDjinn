@@ -126,7 +126,8 @@ void queue_triangle(const pvr_vertex_t &a, const pvr_vertex_t &b,
   enj_host_pvr::QueuedPrimitive primitive{};
   primitive.count = 3u;
   copy_header_state(primitive);
-  primitive.argb = c.argb != 0u ? c.argb : primitive.argb;
+  /* A vertex's colour is its own, transparent black (0) too, as on the PVR. */
+  primitive.argb = c.argb;
   const pvr_vertex_t vertices[3] = {a, b, c};
   for (uint32_t i = 0; i < 3u; i++) {
     primitive.x[i] = vertices[i].x;
@@ -136,9 +137,7 @@ void queue_triangle(const pvr_vertex_t &a, const pvr_vertex_t &b,
     primitive.v[i] = vertices[i].v;
     /* Flat shading colours the triangle with its last vertex, the one
      * that completed it, as the PVR does: its offset colour too. */
-    primitive.color[i] = g_header.flat ? primitive.argb
-        : vertices[i].argb != 0u ? vertices[i].argb
-                                 : primitive.argb;
+    primitive.color[i] = g_header.flat ? primitive.argb : vertices[i].argb;
     primitive.offset[i] = g_header.flat ? c.oargb : vertices[i].oargb;
   }
   g_primitives.push_back(primitive);

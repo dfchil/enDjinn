@@ -32,7 +32,8 @@ the selected backend owns SDL, Vulkan, and host input details.
 - projected colored triangle packets terminated by `PVR_CMD_VERTEX_EOL`
 - projected colored sprite/quad packets, including the pc-enDjinn fourth-Z
   sideband used by the shared Dream Driving submitter
-- ARGB vertex color conversion
+- ARGB vertex color conversion; a vertex color of 0 (transparent black) is
+  the vertex's own, as on the PVR, not the header's
 - backface culling disabled for 2D packet compatibility
 - inverse-Z depth testing with `VK_COMPARE_OP_GREATER`
 - opaque (`PVR_LIST_OP_POLY`) depth-tested, depth-writing draws

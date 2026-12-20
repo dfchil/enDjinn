@@ -19,13 +19,15 @@ static_assert(blend_factor(PVR_BLEND_ONE, false) == BlendFactor::one);
 static_assert(blend_factor(PVR_BLEND_INVDESTALPHA, true) ==
               BlendFactor::one_minus_dst_alpha);
 
-void submit_vertices(float x) {
+void submit_vertices(float x, const uint32_t (&argb)[3] = {0xffffffffu,
+                                                          0xffffffffu,
+                                                          0xffffffffu}) {
   for (int i = 0; i < 3; i++) {
     auto *vertex = static_cast<pvr_vertex_t *>(enj_host_pvr::dr_target());
     *vertex = {i == 2 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX,
                x + static_cast<float>(i * 8),
                10.0f + static_cast<float>((i & 1) * 8),
-               0.5f, 0.0f, 0.0f, 0xffffffffu, 0u};
+               0.5f, 0.0f, 0.0f, argb[i], 0u};
     enj_host_pvr::dr_commit(vertex);
   }
 }
@@ -100,5 +102,16 @@ int main() {
   assert(blended.batches[2].blend_dst == PVR_BLEND_ZERO);
   assert(blended.batches[3].blend_src == PVR_BLEND_SRCALPHA);
   assert(blended.batches[3].blend_dst == PVR_BLEND_INVSRCALPHA);
+
+  /* A vertex of transparent black (0) keeps its colour, as on the PVR,
+   * rather than taking the header's white. */
+  enj_host_pvr::scene_begin();
+  enj_host_pvr::list_begin(PVR_LIST_TR_POLY);
+  submit_header(PVR_LIST_TR_POLY, false, -1, -1);
+  submit_vertices(10.0f, {0u, 0x80ff0000u, 0u});
+  const auto &primitive = enj_host_pvr::primitives().back();
+  assert(primitive.color[0] == 0u);
+  assert(primitive.color[1] == 0x80ff0000u);
+  assert(primitive.color[2] == 0u);
   return 0;
 }
