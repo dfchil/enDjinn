@@ -133,11 +133,6 @@ afx_init(firmware, sizeof(firmware));
   frame being built. It waits for the TA (`pvr_wait_ready()`) before each
   call: under strict pacing the update runs before the last frame's render
   has started, and KOS would put the mode in the matrix being rendered.
-- One opaque polygon over the whole screen, in the screen's colour at
-  z 0.0001, just in front of KOS's background plane. Sega's Holly notes
-  require one for presorted translucent polygons. Without it, a Dreamcast
-  sorted the smoke by depth on about half of all runs, a whole run at a time,
-  even though every tile had the presort bit set.
 - Besides the logo's strips, at most 1,280 fills and 1,280 feathers for the
   lamp and 192 smoke puffs a frame, at most about 390 KB of the vertex
   buffer (386 KB measured on a Dreamcast) and some 140 KB of heap from

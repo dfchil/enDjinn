@@ -32,10 +32,6 @@
 /* The puff texture's side, in texels. */
 #define PUFF_TEX 64
 
-/* The full-screen opaque polygon's depth: in front of KOS's background
- * plane, behind everything of the picture (from 0.6). */
-#define BACKDROP_Z 0.0001f
-
 static struct {
   bool active;
   bool sound;   /* loaded, and playing once started */
@@ -273,37 +269,12 @@ bool enj_splash_update(float seconds) {
   return s.clock < s.picture_over + SOUND_TAIL_MAX;
 }
 
-/* A screen-sized vertex, not moved by the camera. */
-static inline void put_screen(float x, float y, uint32_t argb, bool eol) {
-  pvr_vertex_t *vx = (pvr_vertex_t *)pvr_dr_target();
-  vx->flags = eol ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
-  vx->x = x;
-  vx->y = y;
-  vx->z = BACKDROP_Z;
-  vx->u = 0.0f;
-  vx->v = 0.0f;
-  vx->argb = argb;
-  vx->oargb = 0;
-  pvr_dr_commit(vx);
-}
-
 void enj_splash_draw_opaque(void) {
   if (!visible()) {
     return;
   }
   const enj_splash_scene_t *sc = &s.scene;
   put_header(&s.op_hdr);
-  /* Presorted smoke needs an opaque polygon over the whole screen (Sega's
-   * Holly notes: drawing restriction III, CLX bug 7). Without one the PVR
-   * sorted the translucent list by depth on some runs and not others,
-   * whatever the tiles' presort bits said. In the screen's colour, just in
-   * front of the background plane, it changes nothing in the picture. */
-  const float w = (float)vid_mode->width * (enj_video_fsaa() ? 2.0f : 1.0f), h = (float)vid_mode->height;
-  const uint32_t back = 0xff000000u | sc->screen;
-  put_screen(0.0f, h, back, false);
-  put_screen(0.0f, 0.0f, back, false);
-  put_screen(w, h, back, false);
-  put_screen(w, 0.0f, back, true);
   if (sc->logo_shown) {
     enj_splash_frame_draw_opaque(&sc->logo, &pvr_sink);
   }
