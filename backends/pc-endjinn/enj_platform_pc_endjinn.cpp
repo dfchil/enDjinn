@@ -43,6 +43,8 @@ void pvr_set_bg_color(float r, float g, float b) {
   pc_endjinn::pvr_set_bg_color(r, g, b);
 }
 
+void pvr_set_presort_mode(bool presort) { pc_endjinn::pvr_set_presort_mode(presort); }
+
 void pvr_wait_ready(void) { pc_endjinn::pvr_wait_ready(); }
 void pvr_scene_begin(void) { pc_endjinn::pvr_scene_begin(); }
 void pvr_scene_finish(void) { pc_endjinn::pvr_scene_finish(); }

@@ -38,6 +38,34 @@ No build target depends on it, so builds use the committed header; make the
 header file as an explicit target, with `ENJ_INJECT_QFONT` set, to refresh
 it.
 
+## Splash geometry
+
+[`tools/splash/svg2splash.py`](../tools/splash/svg2splash.py) writes
+`code/enj_splash_art.h`, the [splash screen](splash.md)'s shapes, from the
+mascot's SVG. It needs only Python 3:
+
+```sh
+python3 tools/splash/svg2splash.py docs/img/enDjinn.svg code/enj_splash_art.h
+```
+
+`--tolerance` sets how far a flattened curve may stray from the SVG's, and
+`--spacing` the grid of points it adds inside the shapes, both in
+the SVG's units (about 32 to a screen pixel). `svgfill.py` reads the SVG's
+filled shapes and `earcut.py` triangulates them.
+
+## Splash sound
+
+[`tools/splash/splash_sound.c`](../tools/splash/splash_sound.c) writes the
+[splash screen](splash.md)'s AICAflow sound as a bank and a flow, with
+AICAforge's event compiler. `splash_sound.sh` builds and runs it, and writes
+them as `addons/aicaflow/enj_splash_sound_assets.c` and `.h` with AICAflow's
+`embed_assets.py`. It needs an AICAflow checkout with its dependencies
+fetched (or `AICAFORGE_DIR` set), a host C compiler and Python 3:
+
+```sh
+tools/splash/splash_sound.sh path/to/AICAflow
+```
+
 ## Console tools
 
 [`tools/dctool/`](../tools/dctool) holds the tools for a shared console,
