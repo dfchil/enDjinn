@@ -26,17 +26,19 @@
 #define ENJ_SPLASH_SCENE_WIDTH 640.0f
 #define ENJ_SPLASH_SCENE_HEIGHT 480.0f
 
-/* An opaque four-cornered fill, drawn as one strip: corners 0, 1, 2, 3. */
+/* An opaque four-cornered fill, drawn as one strip: corners 0, 1, 2, 3,
+ * each its own colour, shaded between them. */
 typedef struct {
   float x[4], y[4], z;
-  uint32_t argb;
+  uint32_t argb[4];
 } enj_splash_fill_t;
 
-/* A one-pixel feather along a fill's edge: corners 0 and 1 on the edge at
- * argb_in, 2 and 3 a pixel out at argb_out, drawn translucent. */
+/* A one-pixel feather along a fill's edge: corners 0 and 1 on the edge,
+ * opaque in rgb[0] and rgb[1], 2 and 3 a pixel out in the same colours,
+ * clear; drawn translucent. */
 typedef struct {
   float x[4], y[4], z;
-  uint32_t argb_in, argb_out;
+  uint32_t rgb[2];
 } enj_splash_feather_t;
 
 /* A puff of smoke: the soft puff texture over a disc of radius r, its colour

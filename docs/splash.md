@@ -133,9 +133,9 @@ afx_init(firmware, sizeof(firmware));
   frame being built. It waits for the TA (`pvr_wait_ready()`) before each
   call: under strict pacing the update runs before the last frame's render
   has started, and KOS would put the mode in the matrix being rendered.
-- Besides the logo's strips, at most 1,280 fills and 1,280 feathers for the
+- Besides the logo's strips, at most 896 fills and 1,152 feathers for the
   lamp and 192 smoke puffs a frame, at most about 390 KB of the vertex
-  buffer (386 KB measured on a Dreamcast) and some 140 KB of heap from
+  buffer (386 KB measured on a Dreamcast) and some 130 KB of heap from
   `enj_splash_begin()` to `enj_splash_end()`.
 - `vid_mode`'s resolution, with or without FSAA.
 
@@ -150,8 +150,10 @@ each filled shape becomes a piece with its points, triangle strips over its
 fill and its outlines. [`enj_splash_frame.c`](../code/enj_splash_frame.c)
 draws the logo at rest: each opaque piece's fill in the opaque list, the
 translucent ones and the shading in the translucent list, and a one-pixel
-feather along every outline, from the piece's alpha to none, so that the
-edges are smooth without FSAA. The eyelids are the outline's eye holes
+feather outside every outline, from the piece's alpha at the outline to none
+a pixel out, so that the edges are smooth without FSAA. (The fill already
+covers the pixels inside, so a feather that started inside would reach only
+half strength; the lamp's feathers lie outside its edges the same way.) The eyelids are the outline's eye holes
 filled with the face's colour, squashed up to open the eyes; the mouth
 grows into its smile.
 
@@ -159,7 +161,11 @@ grows into its smile.
 frame, with no PVR calls:
 
 - the lamp, from filled polygons each with a feather round its edge: its
-  cylinder, piston, flywheel and spout, shaded brass with highlights. Its
+  cylinder, piston, flywheel and spout, brass lit from the upper left. Each
+  part is shaded across its corners (Gouraud) as the round thing it is: the
+  body as a dome, the cylinder, fins and foot in upright strips, the spout
+  as a tube, the handle and the flywheel's rim as bent bars; the fins and
+  the body cast a little shadow under them. Its
   crank speed follows a curve (`lamp_hz`); at each top of the piston the lamp
   jolts and rattles, harder as the engine runs up, and the camera kicks
   with it;
