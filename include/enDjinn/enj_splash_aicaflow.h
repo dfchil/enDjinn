@@ -2,14 +2,14 @@
  * picture. A brass lamp glints and its lid clanks; its engine chugs and
  * ticks at the picture's crank speed over a flywheel's whir; the smoke
  * swirls up over low air and a deep D, is pulled into the logo and lands
- * with a boom, a gong and glints; its tail's pixels spark into place, the
- * smoke lifts off over a bowed gong, a glint sweeps up as the eyes open,
- * and the blink ticks twice, all ringing on in a hall tuned to D. About
- * 5.8 s.
+ * with a boom and a gong; its tail's pixels spark into place, the smoke
+ * lifts off over a bowed gong, a glint sweeps up as the eyes open, the word
+ * comes in on a run of glints and the blink ticks twice, all ringing on in a
+ * hall tuned to D. About 5.8 s.
  *
  * Dreamcast only, and only in a program that sets ENJ_AICAFLOW_DIR to its
  * AICAflow checkout (see docs/splash.md): base_link.mk then builds
- * addons/aicaflow in and links AICAflow's splash and host libraries.
+ * addons/aicaflow in and links AICAflow's host library.
  * AICAflow must be initialised:
  *
  *   enj_splash_options_t options = ENJ_SPLASH_DEFAULTS;
