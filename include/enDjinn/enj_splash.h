@@ -52,7 +52,8 @@ typedef struct {
   /* From enj_splash_begin: load what the sound needs. Non-zero means there
    * is no sound, and nothing else is called. */
   int (*load)(void *user);
-  /* At the first update: start it. Non-zero stops the sound there. */
+  /* At the third update, as the first picture reaches the screen: start it.
+   * Non-zero stops the sound there. */
   int (*start)(void *user);
   /* Whether it has played to its end. The splash lets it ring out for a
    * moment after the picture, until this is true. */
@@ -98,7 +99,8 @@ typedef struct {
    .background_to = ENJ_SPLASH_WHITE, .surround = 0x000000u}
 
 /* Sets the splash up. Returns 0, or the sound's load result: the picture
- * plays either way. The sound starts with the first update. */
+ * plays either way. The sound starts two updates after the first, with the
+ * first picture on the screen. */
 int enj_splash_begin(const enj_splash_options_t *options);
 /* Moves the splash on by seconds. Returns false once it is over: the picture
  * faded out to the surround and the sound rung out. */

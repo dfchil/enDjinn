@@ -59,9 +59,11 @@ edges dither.
 
 enDjinn plays no sound for the splash itself. `.sound` points at an
 `enj_splash_sound_t`, five calls into the program's sound driver: `load` from
-`enj_splash_begin()`, `start` at the first update, `ended`, `gain` while a
-skip fades out, and `unload` from `enj_splash_end()`. The splash lets the
-sound ring out for up to 1.5 seconds after the picture.
+`enj_splash_begin()`, `start` at the third update, `ended`, `gain` while a
+skip fades out, and `unload` from `enj_splash_end()`. `start` comes two
+updates after the picture's first because a picture reaches the screen
+about two vertical blanks after its update, while the sound starts at once.
+The splash lets the sound ring out for up to 1.5 seconds after the picture.
 
 enDjinn has a sound made for it, timed to the picture: the engine chugging
 at the lamp's own crank speed, the smoke swirling up and landing as the
