@@ -27,6 +27,13 @@
  * but for no longer than SOUND_TAIL_MAX past the picture. */
 #define SOUND_TAIL 0.6f
 #define SOUND_TAIL_MAX 1.5f
+/* The sound starts this many updates after the picture's first. A picture
+ * reaches the screen about two vertical blanks after its update: the PVR
+ * draws it during the next, and it is flipped in at the one after. The AICA
+ * starts a sound within a millisecond. On a Dreamcast the first picture was
+ * flipped in 22.6 to 25.2 ms after the sound started on the same update, so
+ * the sound would lead its picture throughout. */
+#define SOUND_DELAY_UPDATES 2
 /* Frames drawn with the program's sort mode before the splash is over. */
 #define RESTORE_FRAMES 2
 /* The puff texture's side, in texels. */
@@ -36,6 +43,8 @@ static struct {
   bool active;
   bool sound;   /* loaded, and playing once started */
   bool started; /* the first update has been */
+  int updates;  /* since the first, until the sound starts */
+  bool sound_started;
   bool skip_asked, skipped;
   bool released; /* ready has said yes, or there is no ready */
   const enj_splash_sound_t *snd;
@@ -213,15 +222,19 @@ bool enj_splash_update(float seconds) {
   if (!s.active) {
     return false;
   }
-  /* The first update starts the clock and the sound together. */
+  /* The first update starts the clock; the sound starts SOUND_DELAY_UPDATES
+   * later, as the first picture reaches the screen. */
   if (!s.started) {
     s.started = true;
-    if (s.sound && s.snd->start && s.snd->start(s.snd->user) != 0) {
-      sound_unload();
-    }
   } else {
     s.clock += seconds;
     s.t += seconds;
+  }
+  if (s.sound && !s.sound_started && s.updates++ == SOUND_DELAY_UPDATES) {
+    s.sound_started = true;
+    if (s.snd->start && s.snd->start(s.snd->user) != 0) {
+      sound_unload();
+    }
   }
   /* Hold the finished logo, just before its fade-out, until the program is
    * ready; a skip asks straight away. */
@@ -245,7 +258,7 @@ bool enj_splash_update(float seconds) {
     presort_set(s.presort);
     s.restored++;
   }
-  if (s.sound) {
+  if (s.sound && s.sound_started) {
     if (s.skipped && s.snd->gain) {
       const float left = clampf((s.picture_end - s.t) / SKIP_SECONDS, 0.0f, 1.0f);
       s.snd->gain(s.snd->user, (uint8_t)lroundf(255.0f * left * left));
