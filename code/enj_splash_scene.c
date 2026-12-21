@@ -751,7 +751,7 @@ static int64_t colour_at(float x, float y) {
     if (!in) {
       continue;
     }
-    const uint32_t under = out < 0 ? S->background : (uint32_t)out, a = pc->argb >> 24;
+    const uint32_t under = out < 0 ? S->background_to : (uint32_t)out, a = pc->argb >> 24;
     out = enj_splash_mix(under, pc->argb & 0xffffffu, (int32_t)(a + (a >> 7)));
   }
   return out;
@@ -759,7 +759,7 @@ static int64_t colour_at(float x, float y) {
 
 /* The room in the dark for a background: ROOM on the default, and on
  * another the background dimmed by as much, channel by channel. */
-static uint32_t room_for(uint32_t background) {
+static uint32_t dimmed(uint32_t background) {
   uint32_t out = 0;
   for (int shift = 0; shift <= 16; shift += 8) {
     const uint32_t r = (ROOM >> shift) & 0xffu, b = (background >> shift) & 0xffu, w = (ENJ_SPLASH_WHITE >> shift) & 0xffu;
@@ -769,9 +769,11 @@ static uint32_t room_for(uint32_t background) {
   return out;
 }
 
-int enj_splash_scene_init(enj_splash_scene_t *scene, uint32_t background, uint32_t room, uint32_t surround) {
-  *scene = (enj_splash_scene_t){.background = background & 0xffffffu, .surround = surround & 0xffffffu};
-  scene->room = room == ENJ_SPLASH_ROOM_AUTO ? room_for(scene->background) : room & 0xffffffu;
+int enj_splash_scene_init(enj_splash_scene_t *scene, uint32_t background_from, uint32_t background_to,
+                          uint32_t surround) {
+  *scene = (enj_splash_scene_t){.background_to = background_to & 0xffffffu, .surround = surround & 0xffffffu};
+  scene->background_from = background_from == ENJ_SPLASH_BACKGROUND_FROM_AUTO ? dimmed(scene->background_to)
+                                                                               : background_from & 0xffffffu;
   S = scene;
   const unsigned points = enj_splash_frame_points();
   scene->logo.x = malloc(points * sizeof(float));
@@ -786,7 +788,7 @@ int enj_splash_scene_init(enj_splash_scene_t *scene, uint32_t background, uint32
   float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
   int nx = 0, ny = 0;
   if (scene->logo.x && scene->logo.y) {
-    enj_splash_frame_build(&scene->logo, &p, scene->background);
+    enj_splash_frame_build(&scene->logo, &p, scene->background_to);
     /* Only the pieces the rest pose builds: the open lids are skipped, and
      * their points hold whatever the heap held, from the program before. */
     for (int n = 0; n < PIECES; n++) {
@@ -879,8 +881,8 @@ void enj_splash_scene_build(enj_splash_scene_t *scene, float t, float out) {
   /* The screen: the room fading in from the surround, the light the camera
    * finds, and the surround again at the end or on a skip. */
   const float surround = st < 0.3f ? 0.0f : smooth((st - 4.35f) / 0.2f);
-  const uint32_t light = enj_splash_mix(scene->background, scene->surround, (int32_t)(surround * 256.0f));
-  const uint32_t room = enj_splash_mix(scene->surround, scene->room, (int32_t)(in * 256.0f));
+  const uint32_t light = enj_splash_mix(scene->background_to, scene->surround, (int32_t)(surround * 256.0f));
+  const uint32_t room = enj_splash_mix(scene->surround, scene->background_from, (int32_t)(in * 256.0f));
   scene->screen = enj_splash_mix(enj_splash_mix(room, light, (int32_t)(pan * 256.0f)), scene->surround,
                                  (int32_t)(out * 256.0f));
   const float keep = (1.0f - surround) * (1.0f - out);

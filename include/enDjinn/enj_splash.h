@@ -74,12 +74,13 @@ typedef struct {
    * soon as it is true. */
   bool (*ready)(void *user);
   void *user;
-  /* The splash's background, 0xRRGGBB. The mascot is drawn for a light one. */
-  uint32_t background;
-  /* The dark room the lamp starts in, before the light comes on, 0xRRGGBB;
-   * or ENJ_SPLASH_ROOM_AUTO for the background dimmed (0x161a22 on the
-   * default, black on black). */
-  uint32_t room;
+  /* The splash's background as it starts, the dark room the lamp stands in
+   * before the light comes on, 0xRRGGBB; or ENJ_SPLASH_BACKGROUND_FROM_AUTO
+   * for background_to dimmed (0x161a22 on the default, black on black). */
+  uint32_t background_from;
+  /* The splash's background once the light is on, under the logo, 0xRRGGBB.
+   * The mascot is drawn for a light one. */
+  uint32_t background_to;
   /* The screen before and after, 0xRRGGBB: the splash fades in from it and
    * out to it. */
   uint32_t surround;
@@ -89,12 +90,12 @@ typedef struct {
  * 16-bit modes. The mascot's solid colours are such colours too. */
 #define ENJ_SPLASH_WHITE 0xf8fcf8u
 
-/* For options.room: the background, dimmed. */
-#define ENJ_SPLASH_ROOM_AUTO 0xff000000u
+/* For options.background_from: background_to, dimmed. */
+#define ENJ_SPLASH_BACKGROUND_FROM_AUTO 0xff000000u
 
 #define ENJ_SPLASH_DEFAULTS                                                                        \
-  {.sound = NULL, .skippable = true, .ready = NULL, .user = NULL, .background = ENJ_SPLASH_WHITE, \
-   .room = ENJ_SPLASH_ROOM_AUTO, .surround = 0x000000u}
+  {.sound = NULL, .skippable = true, .ready = NULL, .user = NULL, .background_from = ENJ_SPLASH_BACKGROUND_FROM_AUTO, \
+   .background_to = ENJ_SPLASH_WHITE, .surround = 0x000000u}
 
 /* Sets the splash up. Returns 0, or the sound's load result: the picture
  * plays either way. The sound starts with the first update. */
