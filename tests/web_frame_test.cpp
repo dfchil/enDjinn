@@ -21,13 +21,14 @@ static_assert(blend_factor(PVR_BLEND_INVDESTALPHA, true) ==
 
 void submit_vertices(float x, const uint32_t (&argb)[3] = {0xffffffffu,
                                                           0xffffffffu,
-                                                          0xffffffffu}) {
+                                                          0xffffffffu},
+                     float z = 0.5f) {
   for (int i = 0; i < 3; i++) {
     auto *vertex = static_cast<pvr_vertex_t *>(enj_host_pvr::dr_target());
     *vertex = {i == 2 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX,
                x + static_cast<float>(i * 8),
                10.0f + static_cast<float>((i & 1) * 8),
-               0.5f, 0.0f, 0.0f, argb[i], 0u};
+               z, 0.0f, 0.0f, argb[i], 0u};
     enj_host_pvr::dr_commit(vertex);
   }
 }
@@ -113,5 +114,24 @@ int main() {
   assert(primitive.color[0] == 0u);
   assert(primitive.color[1] == 0x80ff0000u);
   assert(primitive.color[2] == 0u);
+
+  /* The PVR's 1/w has no upper bound: faces nearer than 0.25 (1/w 5 and 10)
+   * keep their order in depth rather than both saturating at 1.0, where the
+   * face sent first would win the GREATER test. 1/w past 16 still clamps. */
+  enj_host_pvr::scene_begin();
+  enj_host_pvr::list_begin(PVR_LIST_OP_POLY);
+  submit_header(PVR_LIST_OP_POLY, false, -1, -1);
+  submit_vertices(10.0f, {0xffffffffu, 0xffffffffu, 0xffffffffu}, 5.0f);
+  submit_header(PVR_LIST_OP_POLY, false, -1, -1);
+  submit_vertices(40.0f, {0xffffffffu, 0xffffffffu, 0xffffffffu}, 10.0f);
+  submit_header(PVR_LIST_OP_POLY, false, -1, -1);
+  submit_vertices(70.0f, {0xffffffffu, 0xffffffffu, 0xffffffffu}, 32.0f);
+  const auto &near = web_endjinn::build_frame({640, 480}, false, false);
+  assert(near.vertices.size() == 9u);
+  const float depth5 = near.vertices[0].position[2];
+  const float depth10 = near.vertices[3].position[2];
+  assert(depth5 < depth10 && depth10 < 1.0f);
+  assert(near.vertices[3].position[3] == 10.0f);
+  assert(near.vertices[6].position[2] == 1.0f);
   return 0;
 }
