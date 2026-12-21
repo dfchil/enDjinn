@@ -180,7 +180,7 @@ int enj_splash_begin(const enj_splash_options_t *options) {
   enj_splash_end();
   s = (typeof(s)){0};
   s.surround = options->surround & 0xffffffu;
-  if (enj_splash_scene_init(&s.scene, options->background, options->surround) != 0) {
+  if (enj_splash_scene_init(&s.scene, options->background_from, options->background_to, options->surround) != 0) {
     return -1;
   }
   if (make_puff() != 0) {
