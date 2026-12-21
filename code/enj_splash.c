@@ -281,7 +281,7 @@ void enj_splash_draw_opaque(void) {
   for (int i = 0; i < sc->fill_count; i++) {
     const enj_splash_fill_t *f = &sc->fills[i];
     for (int k = 0; k < 4; k++) {
-      put(f->x[k], f->y[k], f->z, 0.0f, 0.0f, f->argb, k == 3);
+      put(f->x[k], f->y[k], f->z, 0.0f, 0.0f, f->argb[k], k == 3);
     }
   }
 }
@@ -319,7 +319,7 @@ void enj_splash_draw_translucent(void) {
   for (int i = 0; i < sc->feather_count; i++) {
     const enj_splash_feather_t *f = &sc->feathers[i];
     for (int k = 0; k < 4; k++) {
-      put(f->x[k], f->y[k], f->z, 0.0f, 0.0f, k < 2 ? f->argb_in : f->argb_out, k == 3);
+      put(f->x[k], f->y[k], f->z, 0.0f, 0.0f, k < 2 ? 0xff000000u | f->rgb[k] : f->rgb[k - 2], k == 3);
     }
   }
   if (sc->puff_count) {

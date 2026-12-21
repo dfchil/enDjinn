@@ -101,9 +101,11 @@ static inline void edge_normal(const enj_splash_frame_t *f, uint16_t a, uint16_t
   *ny = -dx * r;
 }
 
-/* The feather: from the outline half a pixel in, at the piece's alpha, to
- * half a pixel out, at none, along the mitred normal on the empty side.
- * The mitre is capped at about three pixels at the sharpest corners. */
+/* The feather: from the outline, at the piece's alpha, to a pixel out, at
+ * none, along the mitred normal on the empty side. The fill already covers
+ * the pixels inside the outline, so a feather that started inside would
+ * reach only half strength at the edge. The mitre is capped at about three
+ * pixels at the sharpest corners. */
 static void draw_ring(const enj_splash_frame_t *f, size_t n, const enj_splash_ring_t *ring,
                       const enj_splash_sink_t *sink) {
   const enj_splash_piece_t *pc = &enj_splash_art_pieces[n];
@@ -132,8 +134,8 @@ static void draw_ring(const enj_splash_frame_t *f, size_t n, const enj_splash_ri
     mx *= half;
     my *= half;
     const float x = f->x[v], y = f->y[v];
-    sink->vertex(sink->ctx, x - mx, y - my, z, alpha | rgb, false);
-    sink->vertex(sink->ctx, x + mx, y + my, z, rgb, i == count);
+    sink->vertex(sink->ctx, x, y, z, alpha | rgb, false);
+    sink->vertex(sink->ctx, x + 2.0f * mx, y + 2.0f * my, z, rgb, i == count);
     n0x = n1x;
     n0y = n1y;
   }

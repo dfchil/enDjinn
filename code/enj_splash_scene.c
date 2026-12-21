@@ -15,6 +15,7 @@
 #include "enj_splash_scene.h"
 
 #include <math.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
 
@@ -29,9 +30,9 @@
 
 /* The room the lamp stands in, before the camera finds the light. */
 #define ROOM 0x161a22u
-/* The lamp's shapes: 1118 fills and 1198 feathers. */
-#define MAX_FILLS 1280
-#define MAX_FEATHERS 1280
+/* The lamp's shapes: 667 fills and 968 feathers. */
+#define MAX_FILLS 896
+#define MAX_FEATHERS 1152
 /* Some 85 puffs at most, the wisps and the exhaust's. */
 #define MAX_PUFFS 192
 /* The smoke's squares of the logo, in pixels: one puff each. */
@@ -78,25 +79,53 @@ static enj_splash_scene_t *S;
 
 /* ---- the lamp's shapes ---------------------------------------------------- */
 
-/* A feather along the edge a to b, on the side of the unit normal (nx, ny). */
-static void feather_edge(float ax, float ay, float bx, float by, float nx, float ny, float z, uint32_t rgb) {
+/* The lamp is lit from the upper left and a little in front: (LX, LY, LZ)
+ * is the light's unit vector, y down the screen, z out of it. The shapes
+ * take their colours raw, tone them for the light and mix them over the
+ * screen as the lamp fades in. */
+#define LX (-0.45f)
+#define LY (-0.6f)
+#define LZ 0.66f
+static uint32_t lamp_screen;
+static int32_t lamp_w;
+/* raw, lit by l from -1 (in shadow) to 1 (in full light), over the screen. */
+static uint32_t tone(uint32_t raw, float l) {
+  l = clampf(l, -1.0f, 1.0f);
+  const uint32_t c = l >= 0.0f ? enj_splash_mix(raw, 0xfff6dcu, (int32_t)(l * 190.0f))
+                               : enj_splash_mix(raw, 0x241606u, (int32_t)(-l * 200.0f));
+  return enj_splash_mix(lamp_screen, c, lamp_w);
+}
+/* raw on a surface facing (nx, ny, nz), the light's effect amt strong: as
+ * it is where the light falls at about 70 degrees, lighter nearer square on,
+ * darker turned away. */
+static uint32_t lit(uint32_t raw, float nx, float ny, float nz, float amt) {
+  return tone(raw, amt * 1.6f * (LX * nx + LY * ny + LZ * nz - 0.3f));
+}
+
+/* A feather along the edge a to b, on the side of the unit normal (nx, ny):
+ * from the edge, opaque, to a pixel out, clear; ca at a and cb at b. The
+ * fill covers the pixels inside, so a feather that started inside would
+ * reach only half strength. */
+static void feather_edge2(float ax, float ay, float bx, float by, float nx, float ny, float z, uint32_t ca, uint32_t cb) {
   if (S->feather_count == MAX_FEATHERS) {
     return;
   }
-  const float h = 0.5f; /* half a pixel each way across the edge */
-  S->feathers[S->feather_count++] = (enj_splash_feather_t){{ax - h * nx, bx - h * nx, ax + h * nx, bx + h * nx},
-                                                           {ay - h * ny, by - h * ny, ay + h * ny, by + h * ny},
-                                                           z,
-                                                           0xff000000u | rgb,
-                                                           rgb & 0xffffffu};
+  S->feathers[S->feather_count++] = (enj_splash_feather_t){
+      {ax, bx, ax + nx, bx + nx}, {ay, by, ay + ny, by + ny}, z, {ca & 0xffffffu, cb & 0xffffffu}};
 }
-static void fill4(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, float z, uint32_t rgb) {
+static void fill4c(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, float z, uint32_t c0,
+                   uint32_t c1, uint32_t c2, uint32_t c3) {
   if (S->fill_count < MAX_FILLS) {
-    S->fills[S->fill_count++] = (enj_splash_fill_t){{x0, x1, x2, x3}, {y0, y1, y2, y3}, z, 0xff000000u | rgb};
+    S->fills[S->fill_count++] = (enj_splash_fill_t){
+        {x0, x1, x2, x3},
+        {y0, y1, y2, y3},
+        z,
+        {0xff000000u | c0, 0xff000000u | c1, 0xff000000u | c2, 0xff000000u | c3}};
   }
 }
-/* A convex polygon of n points, filled and feathered all round. */
-static void fe_polygon(const float *px, const float *py, int n, float z, uint32_t rgb) {
+/* A convex polygon of n points, filled and feathered all round: cm in the
+ * middle and pc[k] at each point, or cm all over if pc is NULL. */
+static void fe_polygon_c(const float *px, const float *py, const uint32_t *pc, int n, float z, uint32_t cm) {
   float mx = 0.0f, my = 0.0f;
   for (int k = 0; k < n; k++) {
     mx += px[k];
@@ -106,7 +135,8 @@ static void fe_polygon(const float *px, const float *py, int n, float z, uint32_
   my /= (float)n;
   for (int k = 0; k < n; k++) {
     const int k1 = (k + 1) % n;
-    fill4(mx, my, px[k], py[k], px[k1], py[k1], px[k1], py[k1], z, rgb);
+    const uint32_t c0 = pc ? pc[k] : cm, c1 = pc ? pc[k1] : cm;
+    fill4c(mx, my, px[k], py[k], px[k1], py[k1], px[k1], py[k1], z, cm, c0, c1, c1);
     float nx = py[k1] - py[k], ny = px[k] - px[k1];
     const float d = sqrtf(nx * nx + ny * ny);
     if (d < 1e-4f) {
@@ -118,18 +148,38 @@ static void fe_polygon(const float *px, const float *py, int n, float z, uint32_
       nx = -nx;
       ny = -ny;
     }
-    feather_edge(px[k], py[k], px[k1], py[k1], nx, ny, z, rgb);
+    feather_edge2(px[k], py[k], px[k1], py[k1], nx, ny, z, c0, c1);
   }
+}
+static void fe_polygon(const float *px, const float *py, int n, float z, uint32_t rgb) {
+  fe_polygon_c(px, py, NULL, n, z, rgb);
 }
 enum { ELLIPSE_SEG = 28 };
 static float unit_cos[ELLIPSE_SEG], unit_sin[ELLIPSE_SEG]; /* no sine per vertex on the SH-4 */
-static void fe_ellipse(float x, float y, float rx, float ry, float z, uint32_t rgb) {
+/* An ellipse round (x, y), ra along the unit direction (ux, uy) and rb
+ * across it, in as few sides as its size needs: 7 for a rivet, 14 for a
+ * hub, 28 for the body. Flat in rgb if amt is 0, else raw shaded as a dome. */
+static void ellipse(float x, float y, float ra, float rb, float ux, float uy, float z, uint32_t rgb, uint32_t raw,
+                    float amt) {
+  const float r = fmaxf(ra, rb);
+  const int step = r < 4.5f ? 4 : r < 12.0f ? 2 : 1, n = ELLIPSE_SEG / step;
   float px[ELLIPSE_SEG], py[ELLIPSE_SEG];
-  for (int k = 0; k < ELLIPSE_SEG; k++) {
-    px[k] = x + rx * unit_cos[k];
-    py[k] = y + ry * unit_sin[k];
+  uint32_t pc[ELLIPSE_SEG];
+  for (int k = 0; k < n; k++) {
+    const float c = unit_cos[k * step], sn = unit_sin[k * step];
+    px[k] = x + ra * c * ux - rb * sn * uy;
+    py[k] = y + ra * c * uy + rb * sn * ux;
+    if (amt != 0.0f) {
+      pc[k] = lit(raw, c * ux - sn * uy, c * uy + sn * ux, 0.0f, amt);
+    }
   }
-  fe_polygon(px, py, ELLIPSE_SEG, z, rgb);
+  fe_polygon_c(px, py, amt != 0.0f ? pc : NULL, n, z, amt != 0.0f ? lit(raw, 0.0f, 0.0f, 1.0f, amt) : rgb);
+}
+static void fe_ellipse(float x, float y, float rx, float ry, float z, uint32_t rgb) {
+  ellipse(x, y, rx, ry, 1.0f, 0.0f, z, rgb, 0, 0.0f);
+}
+static void fe_dome(float x, float y, float rx, float ry, float z, uint32_t raw, float amt) {
+  ellipse(x, y, rx, ry, 1.0f, 0.0f, z, 0, raw, amt);
 }
 static void fe_quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, float z, uint32_t rgb) {
   const float px[4] = {x0, x1, x2, x3}, py[4] = {y0, y1, y2, y3};
@@ -143,61 +193,187 @@ static void fe_line(float ax, float ay, float bx, float by, float w, float z, ui
   const float nx = -dy / d * w * 0.5f, ny = dx / d * w * 0.5f;
   fe_quad(ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny, z, rgb);
 }
+/* An upright round body, shaded in strips across it: half0 each side of x
+ * at y0, half1 at y1, its foot bowing down by bow in the middle (an ellipse
+ * bow_rx wide, for one standing in a collar; 0 for a straight one). Its
+ * foot is feathered only if `foot`. */
+static void fe_round(float x, float half0, float half1, float y0, float y1, float bow, float bow_rx, bool foot, float z,
+                     uint32_t raw, float amt) {
+  enum { STRIPS = 6 };
+  float xt[STRIPS + 1], xb[STRIPS + 1], yb[STRIPS + 1];
+  uint32_t c[STRIPS + 1];
+  for (int i = 0; i <= STRIPS; i++) {
+    const float u = -1.0f + 2.0f * (float)i / STRIPS;
+    xt[i] = x + half0 * u;
+    xb[i] = x + half1 * u;
+    const float d = half1 * u / (bow_rx > 0.0f ? bow_rx : 1.0f);
+    yb[i] = y1 + bow * sqrtf(fmaxf(0.0f, 1.0f - d * d));
+    c[i] = lit(raw, u, 0.0f, sqrtf(fmaxf(0.0f, 1.0f - u * u)), amt);
+  }
+  for (int i = 0; i < STRIPS; i++) {
+    fill4c(xt[i], y0, xb[i], yb[i], xt[i + 1], y0, xb[i + 1], yb[i + 1], z, c[i], c[i], c[i + 1], c[i + 1]);
+    feather_edge2(xt[i], y0, xt[i + 1], y0, 0.0f, -1.0f, z, c[i], c[i + 1]);
+    if (foot) {
+      const float dx = xb[i + 1] - xb[i], dy = yb[i + 1] - yb[i], d = sqrtf(dx * dx + dy * dy);
+      feather_edge2(xb[i], yb[i], xb[i + 1], yb[i + 1], -dy / d, dx / d, z, c[i], c[i + 1]);
+    }
+  }
+  for (int side = 0; side < 2; side++) {
+    const int i = side ? STRIPS : 0;
+    const float dx = xb[i] - xt[i], dy = yb[i] - y0, d = sqrtf(dx * dx + dy * dy), sg = side ? 1.0f : -1.0f;
+    float nx = dy / d, ny = -dx / d;
+    if (nx * sg < 0.0f) {
+      nx = -nx;
+      ny = -ny;
+    }
+    feather_edge2(xt[i], y0, xb[i], yb[i], nx, ny, z, c[i], c[i]);
+  }
+}
 /* A thick arc, radius r, width w, from angle a0 to a1: filled in one piece,
  * feathered only along its two curves and its ends, so its segments leave
- * no seams. */
-static void fe_arc(float cx, float cy, float r, float w, float a0, float a1, float z, uint32_t rgb) {
-  enum { SEG = 14 };
+ * no seams. Flat in rgb if amt is 0, else raw shaded as a round bar bent
+ * into the arc, its outer edge facing out and its inner edge in. */
+static void arc(float cx, float cy, float r, float w, float a0, float a1, float z, uint32_t rgb, uint32_t raw, float amt) {
   const float ri = r - w * 0.5f, ro = r + w * 0.5f;
+  /* About 4 pixels a side along the outer curve, so a whole wheel is round. */
+  const int SEG = (int)clampf(fabsf(a1 - a0) * ro / 4.0f, 4.0f, 40.0f);
+  float c0 = cosf(a0), s0 = sinf(a0);
+  uint32_t ci0 = rgb, co0 = rgb;
+  if (amt != 0.0f) {
+    ci0 = lit(raw, -0.6f * c0, -0.6f * s0, 0.8f, amt);
+    co0 = lit(raw, 0.6f * c0, 0.6f * s0, 0.8f, amt);
+  }
+  const uint32_t cia = ci0, coa = co0;
   for (int k = 0; k < SEG; k++) {
-    const float u0 = a0 + (a1 - a0) * (float)k / SEG, u1 = a0 + (a1 - a0) * (float)(k + 1) / SEG;
-    const float c0 = cosf(u0), s0 = sinf(u0), c1 = cosf(u1), s1 = sinf(u1);
-    fill4(cx + ri * c0, cy + ri * s0, cx + ro * c0, cy + ro * s0, cx + ri * c1, cy + ri * s1, cx + ro * c1, cy + ro * s1, z,
-          rgb);
-    const float um = 0.5f * (u0 + u1), nx = cosf(um), ny = sinf(um);
-    feather_edge(cx + ro * c0, cy + ro * s0, cx + ro * c1, cy + ro * s1, nx, ny, z, rgb);
-    feather_edge(cx + ri * c0, cy + ri * s0, cx + ri * c1, cy + ri * s1, -nx, -ny, z, rgb);
+    const float u1 = a0 + (a1 - a0) * (float)(k + 1) / SEG;
+    const float c1 = cosf(u1), s1 = sinf(u1);
+    uint32_t ci1 = rgb, co1 = rgb;
+    if (amt != 0.0f) {
+      ci1 = lit(raw, -0.6f * c1, -0.6f * s1, 0.8f, amt);
+      co1 = lit(raw, 0.6f * c1, 0.6f * s1, 0.8f, amt);
+    }
+    fill4c(cx + ri * c0, cy + ri * s0, cx + ro * c0, cy + ro * s0, cx + ri * c1, cy + ri * s1, cx + ro * c1, cy + ro * s1, z,
+           ci0, co0, ci1, co1);
+    const float um = a0 + (a1 - a0) * ((float)k + 0.5f) / SEG, nx = cosf(um), ny = sinf(um);
+    feather_edge2(cx + ro * c0, cy + ro * s0, cx + ro * c1, cy + ro * s1, nx, ny, z, co0, co1);
+    feather_edge2(cx + ri * c0, cy + ri * s0, cx + ri * c1, cy + ri * s1, -nx, -ny, z, ci0, ci1);
+    c0 = c1;
+    s0 = s1;
+    ci0 = ci1;
+    co0 = co1;
   }
   const float e[2] = {a0, a1}, dir = a1 > a0 ? 1.0f : -1.0f;
+  const uint32_t ei[2] = {cia, ci0}, eo[2] = {coa, co0};
   for (int k = 0; k < 2; k++) {
     const float c = cosf(e[k]), sn = sinf(e[k]), side = k ? 1.0f : -1.0f;
-    feather_edge(cx + ri * c, cy + ri * sn, cx + ro * c, cy + ro * sn, -sn * side * dir, c * side * dir, z, rgb);
+    feather_edge2(cx + ri * c, cy + ri * sn, cx + ro * c, cy + ro * sn, -sn * side * dir, c * side * dir, z, ei[k], eo[k]);
   }
+}
+static void fe_arc(float cx, float cy, float r, float w, float a0, float a1, float z, uint32_t rgb) {
+  arc(cx, cy, r, w, a0, a1, z, rgb, 0, 0.0f);
+}
+static void fe_ring(float cx, float cy, float r, float w, float a0, float a1, float z, uint32_t raw, float amt) {
+  arc(cx, cy, r, w, a0, a1, z, 0, raw, amt);
+}
+
+/* A strip of n points along (px, py), pw wide at each: filled in one piece,
+ * feathered along both sides, and across its ends if `caps`, so a curve of
+ * many segments shows no joins. Its left side (to the left of travel, as
+ * the screen shows it) is cl[k] at each point and its right cr[k], or rgb
+ * all over if they are NULL. */
+enum { RIBBON_MAX = 16 };
+static void fe_ribbon(const float *px, const float *py, const float *pw, const uint32_t *cl, const uint32_t *cr, int n,
+                      bool caps, float z, uint32_t rgb) {
+  float lx[RIBBON_MAX], ly[RIBBON_MAX], rx[RIBBON_MAX], ry[RIBBON_MAX], tx[RIBBON_MAX], ty[RIBBON_MAX];
+  uint32_t ql[RIBBON_MAX], qr[RIBBON_MAX];
+  for (int i = 0; i < n; i++) {
+    const int a = i ? i - 1 : 0, b = i + 1 < n ? i + 1 : n - 1;
+    float dx = px[b] - px[a], dy = py[b] - py[a];
+    const float d = sqrtf(dx * dx + dy * dy);
+    dx /= d;
+    dy /= d;
+    tx[i] = dx;
+    ty[i] = dy;
+    lx[i] = px[i] - dy * pw[i] * 0.5f;
+    ly[i] = py[i] + dx * pw[i] * 0.5f;
+    rx[i] = px[i] + dy * pw[i] * 0.5f;
+    ry[i] = py[i] - dx * pw[i] * 0.5f;
+    ql[i] = cl ? cl[i] : rgb;
+    qr[i] = cr ? cr[i] : rgb;
+  }
+  for (int i = 0; i + 1 < n; i++) {
+    fill4c(lx[i], ly[i], rx[i], ry[i], lx[i + 1], ly[i + 1], rx[i + 1], ry[i + 1], z, ql[i], qr[i], ql[i + 1], qr[i + 1]);
+    /* Each side's own normal, turned away from the strip. */
+    for (int side = 0; side < 2; side++) {
+      const float *ex = side ? rx : lx, *ey = side ? ry : ly;
+      const uint32_t *q = side ? qr : ql;
+      const float dx = ex[i + 1] - ex[i], dy = ey[i + 1] - ey[i], d = sqrtf(dx * dx + dy * dy);
+      if (d < 1e-4f) {
+        continue;
+      }
+      float nx = -dy / d, ny = dx / d;
+      const float ox = side ? ty[i] : -ty[i], oy = side ? -tx[i] : tx[i];
+      if (nx * ox + ny * oy < 0.0f) {
+        nx = -nx;
+        ny = -ny;
+      }
+      feather_edge2(ex[i], ey[i], ex[i + 1], ey[i + 1], nx, ny, z, q[i], q[i + 1]);
+    }
+  }
+  if (caps) {
+    feather_edge2(rx[0], ry[0], lx[0], ly[0], -tx[0], -ty[0], z, qr[0], ql[0]);
+    feather_edge2(lx[n - 1], ly[n - 1], rx[n - 1], ry[n - 1], tx[n - 1], ty[n - 1], z, ql[n - 1], qr[n - 1]);
+  }
+}
+
+/* The lamp's raw colours. */
+#define GOLD 0xd6a84au
+#define BRASS 0xc49342u /* the cylinder, a shade under the gold */
+#define SHADE 0xa77a2eu
+#define DARK 0x6e4f1eu
+#define LIGHT 0xf6e0a2u
+#define STEEL 0x55657eu
+#define STEEL_L 0x8b9bb4u
+#define SHINE 0xfffbe8u
+#define SHADOW 0x3c2a0eu
+#define FLOOR_SHADOW 0x4e3816u
+
+/* A cooling fin across the cylinder at (x, y), its lit top edge brightest
+ * on the left, and its shadow on the cylinder under it at zs. */
+static void fin(float x, float y, float s, float z, float zs) {
+  fe_round(x, 20 * s, 20 * s, y + 2.25f * s, y + 4.6f * s, 0.0f, 0.0f, true, zs, SHADOW, 0.5f);
+  fe_round(x, 28 * s, 28 * s, y - 2.25f * s, y + 2.25f * s, 0.0f, 0.0f, true, z, GOLD, 0.8f);
+  fe_line(x - 26 * s, y - 1.3f * s, x + 6 * s, y - 1.3f * s, 1.6f * s, z + 0.001f, tone(LIGHT, 0.0f));
+  fe_line(x - 22 * s, y - 1.3f * s, x - 12 * s, y - 1.3f * s, 1.6f * s, z + 0.002f, tone(SHINE, 0.0f));
 }
 
 /* The lamp, at (lx, ly), s its size, its colours mixed w/256 over the
  * screen, the crank at `phase`. */
 static void draw_lamp(float lx, float ly, float s, float phase, int32_t w) {
-  const uint32_t screen = S->screen;
-  const uint32_t gold = enj_splash_mix(screen, 0xd6a84au, w), shade = enj_splash_mix(screen, 0xa77a2eu, w);
-  const uint32_t dark = enj_splash_mix(screen, 0x6e4f1eu, w), light = enj_splash_mix(screen, 0xf6e0a2u, w);
-  const uint32_t steel = enj_splash_mix(screen, 0x55657eu, w), steel_l = enj_splash_mix(screen, 0x8b9bb4u, w);
-  const uint32_t shine = enj_splash_mix(screen, 0xfffbe8u, w);
+  lamp_screen = S->screen;
+  lamp_w = w;
+  const uint32_t shade = tone(SHADE, 0.0f), dark = tone(DARK, 0.0f), light = tone(LIGHT, 0.0f);
+  const uint32_t steel = tone(STEEL, 0.0f), shine = tone(SHINE, 0.0f);
   const float z = 0.6f;
-  /* The engine at its back: a finned cylinder lit from the upper left, the
-   * piston, a flywheel and the rod between them. */
+  /* The engine at its back: a finned cylinder, the piston, a flywheel and
+   * the rod between them. */
   const float cyl_x = lx - 6.0f * s, cyl_top = ly - 92.0f * s, cyl_bot = ly - 18.0f * s;
-  fe_quad(cyl_x - 20 * s, cyl_top, cyl_x + 20 * s, cyl_top, cyl_x + 20 * s, cyl_bot, cyl_x - 20 * s, cyl_bot, z, shade);
-  fe_quad(cyl_x - 14 * s, cyl_top, cyl_x - 6 * s, cyl_top, cyl_x - 6 * s, cyl_bot, cyl_x - 14 * s, cyl_bot, z + 0.005f, gold);
-  for (int k = 0; k < 6; k++) {
-    const float fy0 = cyl_top + (7.0f + 10.5f * (float)k) * s;
-    fe_line(cyl_x - 28 * s, fy0, cyl_x + 28 * s, fy0, 4.5f * s, z + 0.01f, gold);
-    /* Each fin's lit top edge, brightest on the left. */
-    fe_line(cyl_x - 26 * s, fy0 - 1.3f * s, cyl_x + 6 * s, fy0 - 1.3f * s, 1.6f * s, z + 0.011f, light);
-    fe_line(cyl_x - 22 * s, fy0 - 1.3f * s, cyl_x - 12 * s, fy0 - 1.3f * s, 1.6f * s, z + 0.012f, shine);
+  fe_round(cyl_x, 20 * s, 20 * s, cyl_top, cyl_bot, 0.0f, 0.0f, true, z, BRASS, 0.9f);
+  /* The fins; the lowest is drawn with the collar, over the body. */
+  for (int k = 0; k < 5; k++) {
+    fin(cyl_x, cyl_top + (7.0f + 10.5f * (float)k) * s, s, z + 0.01f, z + 0.005f);
   }
   const float stroke = 0.5f - 0.5f * cosf(phase); /* 0 at the top */
   const float head = cyl_top - (8.0f + 20.0f * (1.0f - stroke)) * s;
-  fe_line(cyl_x, cyl_top + 2 * s, cyl_x, head, 7.0f * s, z + 0.02f, steel_l);
-  fe_line(cyl_x - 1.5f * s, cyl_top + 2 * s, cyl_x - 1.5f * s, head, 2.0f * s, z + 0.021f, shine);
-  fe_quad(cyl_x - 13 * s, head - 6 * s, cyl_x + 13 * s, head - 6 * s, cyl_x + 13 * s, head + 3 * s, cyl_x - 13 * s,
-          head + 3 * s, z + 0.03f, gold);
+  fe_round(cyl_x, 3.5f * s, 3.5f * s, head, cyl_top + 2 * s, 0.0f, 0.0f, true, z + 0.02f, STEEL_L, 0.8f);
+  fe_line(cyl_x - 1.5f * s, cyl_top + 2 * s, cyl_x - 1.5f * s, head, 1.6f * s, z + 0.021f, shine);
+  fe_round(cyl_x, 13 * s, 13 * s, head - 6 * s, head + 3 * s, 0.0f, 0.0f, true, z + 0.03f, GOLD, 0.8f);
   fe_line(cyl_x - 11 * s, head - 4.5f * s, cyl_x + 4 * s, head - 4.5f * s, 2.0f * s, z + 0.031f, light);
   const float fw_x = lx - 66.0f * s, fw_y = ly - 62.0f * s, fw_r = 27.0f * s;
-  /* Its bracket: an arm from the cylinder's foot to the axle. */
-  fe_quad(cyl_x - 18 * s, cyl_bot - 14 * s, cyl_x - 18 * s, cyl_bot - 2 * s, fw_x + 3 * s, fw_y + 6 * s, fw_x - 3 * s,
-          fw_y - 4 * s, z - 0.01f, dark);
-  fe_arc(fw_x, fw_y, fw_r, 6.0f * s, 0.0f, 2.0f * PI, z + 0.015f, shade);
+  /* Its pedestal: a post up from the body to the axle, behind the wheel,
+   * its foot under the body. */
+  fe_round(fw_x, 3.5f * s, 9 * s, fw_y, ly - 12 * s, 0.0f, 0.0f, true, z - 0.01f, DARK, 0.7f);
+  fe_ring(fw_x, fw_y, fw_r, 6.0f * s, 0.0f, 2.0f * PI, z + 0.015f, SHADE, 0.8f);
   for (int k = 0; k < 5; k++) {
     const float a = phase + 2.0f * PI * (float)k / 5.0f;
     fe_line(fw_x, fw_y, fw_x + (fw_r - 2.0f * s) * cosf(a), fw_y + (fw_r - 2.0f * s) * sinf(a), 3.0f * s, z + 0.02f,
@@ -206,50 +382,103 @@ static void draw_lamp(float lx, float ly, float s, float phase, int32_t w) {
   /* The rim's shine, fixed to the light while the wheel turns. */
   fe_arc(fw_x, fw_y, fw_r + 1.2f * s, 2.0f * s, PI * 1.02f, PI * 1.48f, z + 0.017f, light);
   fe_arc(fw_x, fw_y, fw_r + 1.2f * s, 2.0f * s, PI * 1.16f, PI * 1.32f, z + 0.018f, shine);
-  fe_ellipse(fw_x, fw_y, 6.0f * s, 6.0f * s, z + 0.03f, light);
+  fe_dome(fw_x, fw_y, 6.0f * s, 6.0f * s, z + 0.03f, LIGHT, 0.6f);
   fe_ellipse(fw_x - 1.8f * s, fw_y - 1.8f * s, 2.2f * s, 2.2f * s, z + 0.031f, shine);
   const float pin_x = fw_x + 0.62f * fw_r * cosf(phase - PI * 0.5f), pin_y = fw_y + 0.62f * fw_r * sinf(phase - PI * 0.5f);
   fe_line(pin_x, pin_y, cyl_x, head, 4.0f * s, z + 0.04f, steel);
-  fe_ellipse(pin_x, pin_y, 3.5f * s, 3.5f * s, z + 0.045f, steel_l);
+  fe_dome(pin_x, pin_y, 3.5f * s, 3.5f * s, z + 0.045f, STEEL_L, 0.7f);
   /* The lamp: a foot, the body with its shadow and shine, a curving spout,
    * the lid ring and a curled handle. */
-  fe_ellipse(lx, ly + 40 * s, 44 * s, 8 * s, z + 0.05f, dark);
-  fe_quad(lx - 22 * s, ly + 18 * s, lx + 22 * s, ly + 18 * s, lx + 34 * s, ly + 40 * s, lx - 34 * s, ly + 40 * s,
-          z + 0.051f, shade);
-  /* The spout: three tapering pieces curving up to the right. */
-  const float sx[4] = {lx + 52 * s, lx + 92 * s, lx + 122 * s, lx + 142 * s};
-  const float sy[4] = {ly + 2 * s, ly - 6 * s, ly - 22 * s, ly - 44 * s};
-  const float sw[4] = {24 * s, 14 * s, 10 * s, 8 * s};
-  for (int k = 0; k < 3; k++) {
-    const float dx = sx[k + 1] - sx[k], dy = sy[k + 1] - sy[k], d = sqrtf(dx * dx + dy * dy), nx = -dy / d, ny = dx / d;
-    fe_quad(sx[k] + nx * sw[k] * 0.5f, sy[k] + ny * sw[k] * 0.5f, sx[k + 1] + nx * sw[k + 1] * 0.5f,
-            sy[k + 1] + ny * sw[k + 1] * 0.5f, sx[k + 1] - nx * sw[k + 1] * 0.5f, sy[k + 1] - ny * sw[k + 1] * 0.5f,
-            sx[k] - nx * sw[k] * 0.5f, sy[k] - ny * sw[k] * 0.5f, z + 0.055f, gold);
-    fe_ellipse(sx[k + 1], sy[k + 1], sw[k + 1] * 0.5f, sw[k + 1] * 0.5f, z + 0.0555f, gold);
+  fe_ellipse(lx, ly + 40 * s, 44 * s, 8 * s, z + 0.05f, tone(FLOOR_SHADOW, 0.0f));
+  fe_round(lx, 22 * s, 34 * s, ly + 18 * s, ly + 40 * s, 0.0f, 0.0f, true, z + 0.051f, SHADE, 0.8f);
+  {
+    /* The body's shadow on the foot, just under its belly, within the
+     * foot's sides. */
+    enum { BS = 9 };
+    float px[BS], py[BS], pw[BS];
+    for (int k = 0; k < BS; k++) {
+      const float u = -1.0f + 2.0f * (float)k / (BS - 1), dx = 23.0f * u;
+      px[k] = lx + dx * s;
+      py[k] = ly + (31.0f * sqrtf(1.0f - dx * dx / 6400.0f) + 1.0f) * s;
+      pw[k] = 5.0f * s;
+    }
+    fe_ribbon(px, py, pw, NULL, NULL, BS, true, z + 0.052f, tone(SHADOW, 0.0f));
   }
-  fe_ellipse(sx[3] + 1.5f * s, sy[3] - 1.0f * s, 5.0f * s, 4.0f * s, z + 0.056f, dark);
-  /* The spout's lit top. */
-  for (int k = 0; k < 3; k++) {
-    const float dx = sx[k + 1] - sx[k], dy = sy[k + 1] - sy[k], d = sqrtf(dx * dx + dy * dy), nx = -dy / d, ny = dx / d;
-    const float o0 = -0.28f * sw[k], o1 = -0.28f * sw[k + 1];
-    fe_line(sx[k] + nx * o0 + dx * 0.1f, sy[k] + ny * o0 + dy * 0.1f, sx[k + 1] + nx * o1, sy[k + 1] + ny * o1, 2.0f * s,
-            z + 0.0565f, k == 1 ? shine : light);
+  /* The spout: one tapering curve out of the body's side and up to the
+   * right, its root under the body, round: dark beneath, lit on top, with a
+   * lit line along it. */
+  enum { SP = 12 };
+  float sx[SP], sy[SP], sw[SP], hx[SP], hy[SP], hw[SP];
+  uint32_t sl[SP], sr[SP];
+  for (int k = 0; k < SP; k++) {
+    const float u = (float)k / (SP - 1), v = 1.0f - u;
+    sx[k] = lx + (v * v * 48.0f + 2.0f * u * v * 120.0f + u * u * 142.0f) * s;
+    sy[k] = ly + (v * v * 4.0f + 2.0f * u * v * 2.0f - u * u * 44.0f) * s;
+    sw[k] = (8.0f + 18.0f * v * v) * s;
   }
-  fe_ellipse(lx, ly, 80 * s, 31 * s, z + 0.06f, gold);
-  fe_ellipse(lx + 6 * s, ly + 15 * s, 62 * s, 12 * s, z + 0.061f, shade);
+  for (int k = 0; k < SP; k++) {
+    const int a = k ? k - 1 : 0, b = k + 1 < SP ? k + 1 : SP - 1;
+    const float dx = sx[b] - sx[a], dy = sy[b] - sy[a], d = sqrtf(dx * dx + dy * dy), tx = dx / d, ty = dy / d;
+    sl[k] = lit(GOLD, -ty * 0.75f, tx * 0.75f, 0.66f, 0.8f);
+    sr[k] = lit(GOLD, ty * 0.75f, -tx * 0.75f, 0.66f, 0.8f);
+  }
+  fe_ribbon(sx, sy, sw, sl, sr, SP, true, z + 0.055f, 0);
+  {
+    /* Its mouth, seen a little from the side: a lit rim round a dark hole,
+     * across the tube's end and foreshortened along it. */
+    const float dx = sx[SP - 1] - sx[SP - 2], dy = sy[SP - 1] - sy[SP - 2], d = sqrtf(dx * dx + dy * dy);
+    const float tx = dx / d, ty = dy / d, r = 0.5f * sw[SP - 1];
+    ellipse(sx[SP - 1], sy[SP - 1], 0.42f * (r + 1.2f * s), r + 1.2f * s, tx, ty, z + 0.057f, 0, GOLD, 0.8f);
+    ellipse(sx[SP - 1] + 0.3f * s * tx, sy[SP - 1] + 0.3f * s * ty, 0.36f * (r - 0.3f * s), r - 0.3f * s, tx, ty,
+            z + 0.0572f, tone(SHADOW, 0.0f), 0, 0.0f);
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    const int k0 = pass ? 5 : 3, k1 = pass ? 8 : SP - 2; /* short of the mouth */
+    int n = 0;
+    for (int k = k0; k <= k1; k++, n++) {
+      const int a = k - 1, b = k + 1 < SP ? k + 1 : SP - 1;
+      const float dx = sx[b] - sx[a], dy = sy[b] - sy[a], d = sqrtf(dx * dx + dy * dy), o = 0.28f * sw[k];
+      hx[n] = sx[k] + dy / d * o;
+      hy[n] = sy[k] - dx / d * o;
+      hw[n] = 2.0f * s;
+    }
+    fe_ribbon(hx, hy, hw, NULL, NULL, n, true, z + 0.0565f + 0.0005f * (float)pass, pass ? shine : light);
+  }
+  fe_dome(lx, ly, 80 * s, 31 * s, z + 0.06f, GOLD, 0.75f);
+  fe_dome(lx + 6 * s, ly + 15 * s, 62 * s, 12 * s, z + 0.061f, SHADE, 0.6f);
   fe_ellipse(lx - 24 * s, ly - 13 * s, 34 * s, 8 * s, z + 0.062f, light);
   fe_ellipse(lx - 34 * s, ly - 15 * s, 12 * s, 3.5f * s, z + 0.0625f, shine);
   /* A band of rivets round the belly. */
   for (int k = 0; k < 9; k++) {
-    const float a = PI * (0.12f + 0.76f * (float)k / 8.0f), rx = lx + 72 * s * cosf(a);
-    const float ry = ly + 6 * s + 22 * s * sinf(a) * 0.55f;
+    /* Evenly along the middle of the band (lx + 6, ly + 15, 62 by 12),
+     * well in from its ends, bowing down with the belly. */
+    const float u = (float)k / 4.0f - 1.0f, rx = lx + (6.0f + 50.0f * u) * s;
+    const float ry = ly + (12.0f + 6.0f * sqrtf(1.0f - 0.8f * u * u)) * s;
     fe_ellipse(rx, ry, 2.6f * s, 2.6f * s, z + 0.0627f, dark);
     fe_ellipse(rx - 0.7f * s, ry - 0.7f * s, 1.1f * s, 1.1f * s, z + 0.0628f, light);
   }
-  fe_ellipse(lx - 6 * s, ly - 22 * s, 30 * s, 6 * s, z + 0.063f, shade);
-  fe_ellipse(lx - 14 * s, ly - 24 * s, 12 * s, 2.2f * s, z + 0.0635f, light);
-  /* The handle: a curl from the body's back, tucked under it. */
-  fe_arc(lx - 82.0f * s, ly - 4.0f * s, 20.0f * s, 8.0f * s, PI * 0.35f, PI * 1.65f, z + 0.05f, gold);
+  /* The cylinder stands in a collar on a plate: its foot drawn again over
+   * the body, down to the collar's front lip. */
+  const float col_y = ly - 22 * s, col_rx = 22 * s, col_ry = 5 * s;
+  fe_dome(cyl_x, col_y, 32 * s, 7 * s, z + 0.063f, SHADE, 0.6f);
+  fe_round(cyl_x, 20 * s, 20 * s, ly - 31 * s, col_y, col_ry, col_rx, false, z + 0.064f, BRASS, 0.9f);
+  fin(cyl_x, cyl_top + (7.0f + 10.5f * 5.0f) * s, s, z + 0.066f, z + 0.065f);
+  {
+    enum { LIP = 13 };
+    float px[LIP], py[LIP], pw[LIP];
+    uint32_t pc[LIP];
+    for (int k = 0; k < LIP; k++) {
+      const float a = PI * (float)k / (LIP - 1);
+      px[k] = cyl_x + (col_rx + 1.0f * s) * cosf(a);
+      py[k] = col_y + (col_ry + 0.6f * s) * sinf(a);
+      pw[k] = 3.2f * s;
+      pc[k] = lit(GOLD, cosf(a), 0.0f, sinf(a), 0.8f); /* facing out of the round */
+    }
+    fe_ribbon(px, py, pw, pc, pc, LIP, true, z + 0.067f, 0);
+  }
+  /* The handle: a curl out of the body's back and into it again, both ends
+   * under the body. */
+  fe_ring(lx - 82.0f * s, ly - 4.0f * s, 20.0f * s, 8.0f * s, PI * 0.3f, PI * 1.8f, z + 0.05f, GOLD, 0.8f);
   fe_arc(lx - 82.0f * s, ly - 4.0f * s, 22.5f * s, 2.0f * s, PI * 1.05f, PI * 1.45f, z + 0.0505f, light);
 }
 
