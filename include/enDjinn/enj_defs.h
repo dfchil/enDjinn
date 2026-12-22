@@ -25,6 +25,12 @@
 #define ENJ_FSAA 0
 #endif
 
+/* 1 calls enj_render_hooks_t's item_begin and item_end around each queued
+ * renderer; 0 compiles those calls out. */
+#ifndef ENJ_RENDER_ITEM_HOOKS
+#define ENJ_RENDER_ITEM_HOOKS 0
+#endif
+
 #if ENJ_FSAA == 1
 #define ENJ_XSCALE (int)2
 #else

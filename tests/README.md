@@ -17,6 +17,8 @@ It covers:
 - texture resource ownership and invalid input;
 - host PVR texture and palette decoding;
 - translucent dependency ordering;
+- the order of the render hooks and renderers in a scene, with and without
+  `ENJ_RENDER_ITEM_HOOKS`;
 - Web frame batching, including alpha-cutout batch identity; and
 - interleaved-thread `dctrace` decoding.
 
@@ -28,6 +30,8 @@ Explicit integration targets exercise heavier platform seams:
 | `modifier-volume-web` | Compiles the deep modifier example for WebAssembly/WebGL 2 | Emscripten |
 | `modifier-volume-web-visual` | Drives all six modes in a real headless browser and checks canvas output | Chrome/Chromium |
 | `frame-pacing-hw` | Runs each frame pacing under translucent load on a Dreamcast and checks that DROP_LATE keeps real time where STRICT slows and HALF shows every second scene | A shell that sourced `environ.sh`, a loader-ready console at `DCTOOL_HOST` |
+| `splash-preview` | Plays the splash on pc-endjinn offscreen, saves every frame and writes `splash_preview.mp4` | The pc-endjinn build's needs, ffmpeg |
+| `splash-hw` | Plays the splash once on a Dreamcast and checks that no frame was late | A shell that sourced `environ.sh`, a loader-ready console at `DCTOOL_HOST` |
 | `modifier-volume-benchmark` | Measures transparent receiver cost from 0 through 4,096 modifier triangles | PC backend dependencies |
 
 Run one with, for example, `make -C tests modifier-volume-visual`. The

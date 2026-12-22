@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <utility>
 
 namespace enj_host_translucent_sort {
 namespace {
@@ -139,42 +141,33 @@ int overlapping_depth_order(const enj_host_pvr::QueuedPrimitive &a,
   return relation;
 }
 
-namespace detail {
+namespace {
 
-std::vector<size_t> sort_dependency_graph(
-    const std::vector<float> &average_depth,
-    const std::vector<std::vector<size_t>> &outgoing,
-    Diagnostics &diagnostics) {
-  const size_t count = average_depth.size();
-  std::vector<size_t> incoming(count, 0u);
-  for (const std::vector<size_t> &edges : outgoing) {
-    for (size_t next : edges) {
-      if (next < count) {
-        incoming[next]++;
-      }
-    }
-  }
-
-  std::vector<size_t> order;
-  order.reserve(count);
-  std::vector<bool> emitted(count, false);
-  for (size_t output = 0u; output < count; output++) {
-    size_t selected = count;
-    for (size_t i = 0u; i < count; i++) {
-      if (emitted[i] || incoming[i] != 0u) {
-        continue;
-      }
-      if (selected == count || average_depth[i] < average_depth[selected] ||
-          (average_depth[i] == average_depth[selected] && i < selected)) {
+/* Kahn's order of one strongly connected part of the graph (or all of it):
+ * the farthest face whose predecessors are all out goes next; when a cycle
+ * leaves none, the farthest face left breaks it. */
+void order_component(const std::vector<size_t> &members,
+                     const std::vector<float> &average_depth,
+                     const std::vector<std::vector<size_t>> &outgoing,
+                     const std::vector<size_t> &component_of,
+                     size_t component, std::vector<size_t> &incoming,
+                     std::vector<bool> &emitted, std::vector<size_t> &order,
+                     Diagnostics &diagnostics) {
+  const auto before = [&](size_t i, size_t selected) {
+    return selected == SIZE_MAX || average_depth[i] < average_depth[selected] ||
+           (average_depth[i] == average_depth[selected] && i < selected);
+  };
+  for (size_t output = 0u; output < members.size(); output++) {
+    size_t selected = SIZE_MAX;
+    for (size_t i : members) {
+      if (!emitted[i] && incoming[i] == 0u && before(i, selected)) {
         selected = i;
       }
     }
-    if (selected == count) {
+    if (selected == SIZE_MAX) {
       diagnostics.cycle_breaks++;
-      for (size_t i = 0u; i < count; i++) {
-        if (!emitted[i] &&
-            (selected == count || average_depth[i] < average_depth[selected] ||
-             (average_depth[i] == average_depth[selected] && i < selected))) {
+      for (size_t i : members) {
+        if (!emitted[i] && before(i, selected)) {
           selected = i;
         }
       }
@@ -182,8 +175,143 @@ std::vector<size_t> sort_dependency_graph(
     order.push_back(selected);
     emitted[selected] = true;
     for (size_t next : outgoing[selected]) {
-      if (next < count && !emitted[next] && incoming[next] > 0u) {
+      if (component_of[next] == component && !emitted[next] &&
+          incoming[next] > 0u) {
         incoming[next]--;
+      }
+    }
+  }
+}
+
+}  // namespace
+
+namespace detail {
+
+/* Faces in a depth cycle (three or more that overlap in turn, each nearer
+ * than the last) are ordered among themselves; nothing else waits for that
+ * cycle to be broken. Without this, every face that does not depend on the
+ * cycle would be drawn first, a HUD panel's text before the panel under it
+ * when the panel overlaps a cycle's faces. Tarjan's algorithm finds the
+ * cycles, its condensed graph is drawn farthest-first, and each cycle keeps
+ * the order Kahn's algorithm gives it. */
+std::vector<size_t> sort_dependency_graph(
+    const std::vector<float> &average_depth,
+    const std::vector<std::vector<size_t>> &outgoing,
+    Diagnostics &diagnostics) {
+  const size_t count = average_depth.size();
+
+  /* Tarjan's strongly connected components, without recursion. */
+  std::vector<size_t> component_of(count, SIZE_MAX);
+  std::vector<size_t> index(count, SIZE_MAX);
+  std::vector<size_t> low(count, 0u);
+  std::vector<bool> on_stack(count, false);
+  std::vector<size_t> stack;
+  std::vector<std::pair<size_t, size_t>> calls;
+  std::vector<std::vector<size_t>> components;
+  size_t next_index = 0u;
+  for (size_t root = 0u; root < count; root++) {
+    if (index[root] != SIZE_MAX) {
+      continue;
+    }
+    calls.emplace_back(root, 0u);
+    index[root] = low[root] = next_index++;
+    stack.push_back(root);
+    on_stack[root] = true;
+    while (!calls.empty()) {
+      const size_t node = calls.back().first;
+      size_t &edge = calls.back().second;
+      if (edge < outgoing[node].size()) {
+        const size_t next = outgoing[node][edge++];
+        if (next >= count) {
+          continue;
+        }
+        if (index[next] == SIZE_MAX) {
+          index[next] = low[next] = next_index++;
+          stack.push_back(next);
+          on_stack[next] = true;
+          calls.emplace_back(next, 0u);
+        } else if (on_stack[next]) {
+          low[node] = std::min(low[node], index[next]);
+        }
+        continue;
+      }
+      calls.pop_back();
+      if (!calls.empty()) {
+        const size_t parent = calls.back().first;
+        low[parent] = std::min(low[parent], low[node]);
+      }
+      if (low[node] == index[node]) {
+        std::vector<size_t> members;
+        size_t member;
+        do {
+          member = stack.back();
+          stack.pop_back();
+          on_stack[member] = false;
+          component_of[member] = components.size();
+          members.push_back(member);
+        } while (member != node);
+        std::sort(members.begin(), members.end());
+        components.push_back(std::move(members));
+      }
+    }
+  }
+
+  /* Each component ranks by its farthest face, the earlier one on a tie. */
+  const size_t component_count = components.size();
+  std::vector<size_t> representative(component_count);
+  for (size_t c = 0u; c < component_count; c++) {
+    size_t best = components[c].front();
+    for (size_t i : components[c]) {
+      if (average_depth[i] < average_depth[best] ||
+          (average_depth[i] == average_depth[best] && i < best)) {
+        best = i;
+      }
+    }
+    representative[c] = best;
+  }
+  std::vector<size_t> incoming(count, 0u);
+  std::vector<size_t> component_incoming(component_count, 0u);
+  for (size_t i = 0u; i < count; i++) {
+    for (size_t next : outgoing[i]) {
+      if (next >= count) {
+        continue;
+      }
+      if (component_of[next] == component_of[i]) {
+        incoming[next]++;
+      } else {
+        component_incoming[component_of[next]]++;
+      }
+    }
+  }
+
+  std::vector<size_t> order;
+  order.reserve(count);
+  std::vector<bool> emitted(count, false);
+  std::vector<bool> component_emitted(component_count, false);
+  for (size_t output = 0u; output < component_count; output++) {
+    size_t selected = SIZE_MAX;
+    for (size_t c = 0u; c < component_count; c++) {
+      if (component_emitted[c] || component_incoming[c] != 0u) {
+        continue;
+      }
+      const size_t r = representative[c];
+      if (selected == SIZE_MAX ||
+          average_depth[r] < average_depth[representative[selected]] ||
+          (average_depth[r] == average_depth[representative[selected]] &&
+           r < representative[selected])) {
+        selected = c;
+      }
+    }
+    /* The condensed graph has no cycles: some component is always ready. */
+    component_emitted[selected] = true;
+    order_component(components[selected], average_depth, outgoing,
+                    component_of, selected, incoming, emitted, order,
+                    diagnostics);
+    for (size_t i : components[selected]) {
+      for (size_t next : outgoing[i]) {
+        if (next < count && component_of[next] != selected) {
+          component_incoming[component_of[next]]--;
+        }
       }
     }
   }

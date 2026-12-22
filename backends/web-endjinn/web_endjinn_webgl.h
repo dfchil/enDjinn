@@ -11,6 +11,7 @@ void vid_set_mode(vid_display_mode_generic_t mode, vid_pixel_mode_t pixel_mode);
 void pvr_init(const pvr_init_params_t *params);
 void pvr_shutdown();
 void pvr_set_bg_color(float r, float g, float b);
+void pvr_set_presort_mode(bool presort);
 void pvr_scene_begin();
 void pvr_scene_finish();
 

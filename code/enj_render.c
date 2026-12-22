@@ -53,6 +53,18 @@ void enj_render_hooks_set(const enj_render_hooks_t *hooks) {
   } else {
     memset(&_render_hooks, 0, sizeof(_render_hooks));
   }
+#if ENJ_RENDER_ITEM_HOOKS != 1
+  if (_render_hooks.item_begin != NULL || _render_hooks.item_end != NULL) {
+    ENJ_DEBUG_PRINT("enj_render_hooks_set: item_begin/item_end are not called "
+                    "without ENJ_RENDER_ITEM_HOOKS=1\n");
+  }
+#endif
+}
+
+void enj_render_hooks_get(enj_render_hooks_t *hooks) {
+  if (hooks != NULL) {
+    *hooks = _render_hooks;
+  }
 }
 
 void enj_render_post_callback_set(void (*post_call)(void *), void *data) {
@@ -178,8 +190,24 @@ void enj_render_scene(void) {
     for (enj_renderlist_t *list = first_renderlists[rlist]; list != NULL;
          list = list->next_list) {
       for (int j = 0; j < list->count; j++) {
+#if ENJ_RENDER_ITEM_HOOKS == 1
+        enj_render_item_t *item = &list->items[j];
+        if (_render_hooks.item_begin != NULL) {
+          _render_hooks.item_begin(rlist, item->renderer, item->data,
+                                   _render_hooks.data);
+        }
+        item->renderer(item->data);
+        if (_render_hooks.item_end != NULL) {
+          _render_hooks.item_end(rlist, item->renderer, item->data,
+                                 _render_hooks.data);
+        }
+#else
         list->items[j].renderer(list->items[j].data);
+#endif
       }
+    }
+    if (_render_hooks.list_end != NULL) {
+      _render_hooks.list_end(rlist, _render_hooks.data);
     }
     pvr_list_finish();
   }

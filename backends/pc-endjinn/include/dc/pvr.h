@@ -71,8 +71,24 @@ typedef enum pvr_txr_shading_mode {
 
 #define PVR_TXRALPHA_ENABLE 0
 #define PVR_UVCLAMP_NONE 0
+#define PVR_UVCLAMP_V 1
+#define PVR_UVCLAMP_U 2
+#define PVR_UVCLAMP_UV 3
+#define PVR_UVFLIP_NONE 0
+#define PVR_UVFLIP_V 1
+#define PVR_UVFLIP_U 2
+#define PVR_UVFLIP_UV 3
+/* KOS's blend factors (pvr_blend_mode_t). On the PVR, 2 and 3 mean "the
+ * other colour": the destination's as a source factor, the source's as a
+ * destination factor. */
+#define PVR_BLEND_ZERO 0
+#define PVR_BLEND_ONE 1
+#define PVR_BLEND_DESTCOLOR 2
+#define PVR_BLEND_INVDESTCOLOR 3
 #define PVR_BLEND_SRCALPHA 4
 #define PVR_BLEND_INVSRCALPHA 5
+#define PVR_BLEND_DESTALPHA 6
+#define PVR_BLEND_INVDESTALPHA 7
 #define PVR_MODIFIER_OTHER_POLY 0
 #define PVR_MODIFIER_INCLUDE_LAST_POLY 1
 #define PVR_MODIFIER_EXCLUDE_LAST_POLY 2
@@ -104,6 +120,7 @@ typedef struct pvr_context_txr {
   int alpha;
   int env;
   int uv_clamp;
+  int uv_flip;
 } pvr_context_txr_t;
 typedef struct pvr_context_blend {
   int src;
@@ -118,6 +135,7 @@ typedef struct pvr_sprite_cxt {
   pvr_list_t list_type;
   pvr_context_depth_t depth;
   pvr_context_txr_t txr;
+  pvr_context_blend_t blend;
 } pvr_sprite_cxt_t;
 typedef struct pvr_poly_cxt {
   pvr_context_gen_t gen;
@@ -134,9 +152,15 @@ typedef struct pvr_poly_cxt {
  * host's (the PC_ENDJINN_PVR_HEADER_* below), not the PVR's. */
 typedef struct pc_endjinn_pvr_mode1 {
   uint32_t list_type : 3;       /* 2-0 */
-  uint32_t reserved0 : 13;      /* 15-3 */
+  uint32_t blend_dst : 3;       /* 5-3: PVR_BLEND_*, with blend set */
+  uint32_t txr_env : 2;         /* 7-6: pvr_txr_shading_mode_t */
+  uint32_t uv_clamp : 2;        /* 9-8: pvr_uv_clamp_t */
+  uint32_t uv_flip : 2;         /* 11-10: pvr_uv_flip_t */
+  uint32_t blend_src : 3;       /* 14-12: PVR_BLEND_*, with blend set */
+  uint32_t reserved1 : 1;       /* 15 */
   uint32_t depth_cmp : 3;       /* 18-16: pvr_depthcmp_mode_t */
-  uint32_t reserved1 : 2;       /* 20-19 */
+  uint32_t specular : 1;        /* 19: gen.specular, the offset colour */
+  uint32_t blend : 1;           /* 20: blend_src and blend_dst are set */
   uint32_t flat : 1;            /* 21: PVR_SHADE_FLAT */
   uint32_t volume_last : 1;     /* 22 */
   uint32_t depth_test_dis : 1;  /* 23: legacy, same as depth_cmp ALWAYS */
@@ -236,11 +260,28 @@ static inline uint32_t PVR_PACK_16BIT_UV(float u, float v) {
 #define PC_ENDJINN_PVR_HEADER_DEPTH_CMP_SHIFT 16u
 #define PC_ENDJINN_PVR_HEADER_DEPTH_CMP_MASK \
   (0x7u << PC_ENDJINN_PVR_HEADER_DEPTH_CMP_SHIFT)
+/* The texture environment (txr.env, pvr_txr_shading_mode_t), UV clamp
+ * (txr.uv_clamp) and UV flip (txr.uv_flip), two bits each, and bit 19 set:
+ * add the vertices' offset colour (gen.specular). */
+#define PC_ENDJINN_PVR_HEADER_ENV_SHIFT 6u
+#define PC_ENDJINN_PVR_HEADER_CLAMP_SHIFT 8u
+#define PC_ENDJINN_PVR_HEADER_FLIP_SHIFT 10u
+#define PC_ENDJINN_PVR_HEADER_TXR_MASK (0x3fu << PC_ENDJINN_PVR_HEADER_ENV_SHIFT)
+#define PC_ENDJINN_PVR_HEADER_SPECULAR 0x00080000u
 /* Host-private flags occupy separate unused bits for retained renderer state
  * and volume boundaries. */
 #define PC_ENDJINN_PVR_HEADER_ALPHA_CUTOUT 0x01000000u
 #define PC_ENDJINN_PVR_HEADER_DEPTH_TEST_DISABLE 0x00800000u
 #define PC_ENDJINN_PVR_HEADER_VOLUME_LAST 0x00400000u
+/* Bit 20 set: the blend factors in bits 14-12 (source) and 5-3 (destination)
+ * are the context's; clear, as in a header built by hand, the translucent
+ * list blends SRCALPHA, INVSRCALPHA. */
+#define PC_ENDJINN_PVR_HEADER_BLEND 0x00100000u
+#define PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT 12u
+#define PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT 3u
+#define PC_ENDJINN_PVR_HEADER_BLEND_MASK \
+  (PC_ENDJINN_PVR_HEADER_BLEND | (0x7u << PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT) | \
+   (0x7u << PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT))
 /* Bit 21 set: flat shading (gen.shading == PVR_SHADE_FLAT). */
 #define PC_ENDJINN_PVR_HEADER_FLAT 0x00200000u
 #define PC_ENDJINN_PVR_HEADER_CULL_SHIFT 26u
@@ -274,6 +315,26 @@ static inline uint32_t PVR_PACK_16BIT_UV(float u, float v) {
      PC_ENDJINN_PVR_HEADER_VOLUME_LAST) != 0u
 #error "pc-enDjinn private PVR header flags overlap another header field"
 #endif
+#if ((PC_ENDJINN_PVR_HEADER_TXR_MASK | PC_ENDJINN_PVR_HEADER_SPECULAR) & \
+     (PC_ENDJINN_PVR_HEADER_DEPTH_WRITE_DISABLE | \
+      PC_ENDJINN_PVR_HEADER_DEPTH_TEST_DISABLE | \
+      PC_ENDJINN_PVR_HEADER_ALPHA_CUTOUT | \
+      PC_ENDJINN_PVR_HEADER_VOLUME_LAST | PC_ENDJINN_PVR_HEADER_FLAT | \
+      PC_ENDJINN_PVR_HEADER_DEPTH_CMP_MASK | PC_ENDJINN_PVR_HEADER_CULL_MASK | \
+      PC_ENDJINN_PVR_HEADER_SPRITE | 0xe0000007u)) != 0u || \
+    (PC_ENDJINN_PVR_HEADER_TXR_MASK & PC_ENDJINN_PVR_HEADER_SPECULAR) != 0u
+#error "pc-enDjinn texture state bits overlap another header field"
+#endif
+#if (PC_ENDJINN_PVR_HEADER_BLEND_MASK & \
+     (PC_ENDJINN_PVR_HEADER_TXR_MASK | PC_ENDJINN_PVR_HEADER_SPECULAR | \
+      PC_ENDJINN_PVR_HEADER_DEPTH_WRITE_DISABLE | \
+      PC_ENDJINN_PVR_HEADER_DEPTH_TEST_DISABLE | \
+      PC_ENDJINN_PVR_HEADER_ALPHA_CUTOUT | \
+      PC_ENDJINN_PVR_HEADER_VOLUME_LAST | PC_ENDJINN_PVR_HEADER_FLAT | \
+      PC_ENDJINN_PVR_HEADER_DEPTH_CMP_MASK | PC_ENDJINN_PVR_HEADER_CULL_MASK | \
+      PC_ENDJINN_PVR_HEADER_SPRITE | 0xe0000007u)) != 0u
+#error "pc-enDjinn blend bits overlap another header field"
+#endif
 _Static_assert(sizeof(pc_endjinn_pvr_mode1_t) == sizeof(uint32_t),
                "pc-enDjinn mode1 fields");
 
@@ -304,6 +365,9 @@ uint32_t enj_host_pvr_register_modifier_texture(
 int pvr_init(const pvr_init_params_t *params);
 void pvr_shutdown(void);
 void pvr_set_bg_color(float r, float g, float b);
+/* Presorted (true): the translucent list is drawn in the order it was sent,
+ * from the next frame on; false sorts it by depth again. */
+void pvr_set_presort_mode(bool presort);
 void pvr_wait_ready(void);
 void pvr_scene_begin(void);
 void pvr_scene_finish(void);
@@ -330,6 +394,9 @@ static inline void pvr_sprite_cxt_col(pvr_sprite_cxt_t *cxt,
                                       pvr_list_t list) {
   memset(cxt, 0, sizeof(*cxt));
   cxt->list_type = list;
+  /* KOS's defaults: the opaque lists replace, the others blend by alpha. */
+  cxt->blend.src = list > PVR_LIST_OP_MOD ? PVR_BLEND_SRCALPHA : PVR_BLEND_ONE;
+  cxt->blend.dst = list > PVR_LIST_OP_MOD ? PVR_BLEND_INVSRCALPHA : PVR_BLEND_ZERO;
   cxt->gen.culling = PVR_CULLING_CCW;
   cxt->gen.fog_type = PVR_FOG_TABLE;
   cxt->gen.specular = 0;
@@ -349,11 +416,14 @@ static inline void pvr_sprite_cxt_txr(pvr_sprite_cxt_t *cxt,
   cxt->txr.height = height;
   cxt->txr.base = texture;
   cxt->txr.filter = filter;
+  cxt->txr.env = PVR_TXRENV_MODULATEALPHA; /* KOS's default */
 }
 
 static inline void pvr_poly_cxt_col(pvr_poly_cxt_t *cxt, pvr_list_t list) {
   memset(cxt, 0, sizeof(*cxt));
   cxt->list_type = list;
+  cxt->blend.src = list > PVR_LIST_OP_MOD ? PVR_BLEND_SRCALPHA : PVR_BLEND_ONE;
+  cxt->blend.dst = list > PVR_LIST_OP_MOD ? PVR_BLEND_INVSRCALPHA : PVR_BLEND_ZERO;
   cxt->gen.culling = PVR_CULLING_CCW;
   cxt->gen.fog_type = PVR_FOG_TABLE;
   cxt->gen.specular = 0;
@@ -394,6 +464,7 @@ static inline void pvr_poly_cxt_txr_mod(
   cxt->txr2.height = height2;
   cxt->txr2.base = texture2;
   cxt->txr2.filter = filter2;
+  cxt->txr2.env = PVR_TXRENV_MODULATEALPHA; /* KOS's default */
 }
 
 static inline void pvr_sprite_compile(pvr_sprite_hdr_t *hdr,
@@ -409,7 +480,14 @@ static inline void pvr_sprite_compile(pvr_sprite_hdr_t *hdr,
        << PC_ENDJINN_PVR_HEADER_DEPTH_CMP_SHIFT) |
       (cxt->gen.alpha ? PC_ENDJINN_PVR_HEADER_ALPHA_CUTOUT : 0u) |
       (cxt->gen.shading == PVR_SHADE_FLAT ? PC_ENDJINN_PVR_HEADER_FLAT : 0u) |
-      (((uint32_t)cxt->gen.culling & 0x3u) << PC_ENDJINN_PVR_HEADER_CULL_SHIFT);
+      (cxt->gen.specular ? PC_ENDJINN_PVR_HEADER_SPECULAR : 0u) |
+      (((uint32_t)cxt->txr.env & 0x3u) << PC_ENDJINN_PVR_HEADER_ENV_SHIFT) |
+      (((uint32_t)cxt->txr.uv_clamp & 0x3u) << PC_ENDJINN_PVR_HEADER_CLAMP_SHIFT) |
+      (((uint32_t)cxt->txr.uv_flip & 0x3u) << PC_ENDJINN_PVR_HEADER_FLIP_SHIFT) |
+      (((uint32_t)cxt->gen.culling & 0x3u) << PC_ENDJINN_PVR_HEADER_CULL_SHIFT) |
+      PC_ENDJINN_PVR_HEADER_BLEND |
+      (((uint32_t)cxt->blend.src & 0x7u) << PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT) |
+      (((uint32_t)cxt->blend.dst & 0x7u) << PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT);
   hdr->mode2 = (uint32_t)cxt->txr.format;
   hdr->mode3 = (uint32_t)cxt->txr.width | ((uint32_t)cxt->txr.height << 16u);
   hdr->argb = 0xffffffffu;
@@ -426,7 +504,8 @@ static inline void pvr_poly_compile(pvr_poly_hdr_t *hdr,
   pvr_sprite_cxt_t sprite = {.gen = cxt->gen,
                              .list_type = cxt->list_type,
                              .depth = cxt->depth,
-                             .txr = cxt->txr};
+                             .txr = cxt->txr,
+                             .blend = cxt->blend};
   pvr_sprite_compile(hdr, &sprite);
   hdr->mode1 &= ~PC_ENDJINN_PVR_HEADER_SPRITE;
 }

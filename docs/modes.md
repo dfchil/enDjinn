@@ -116,6 +116,14 @@ at most every second scene; a stall of more than three refreshes, such as a
 load, starts the schedule again instead of dropping. `enj_pacing_stats()`
 counts ticks, rendered and dropped scenes and late ticks.
 
+A tick counts as late when the updater and the scene's submission finish
+after its refresh. On the Dreamcast a scene handed over in time can still be
+shown a refresh late when the PVR takes longer than a refresh to render the
+scene before it, since two scenes are in flight. DROP_LATE does not see that
+and drops nothing for it. A game that wants those frames too can compare
+`pvr_get_stats()`'s `rnd_last_time` with a refresh (16.7 ms) and call
+`enj_render_hold_frame()` itself.
+
 On Dreamcast the refresh is counted by a vblank handler that the first
 refresh-locked `enj_pacing_set()` installs. PC and the browser count 60 Hz
 periods of the host clock; the browser runs a dropped tick in the same
