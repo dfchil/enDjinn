@@ -31,7 +31,7 @@ static void draw_squares(void *__unused) {
 }
 
 static void draw_hint(void *__unused) {
-  enj_qfont_write("Hold L+R and press Up+X+Y for the debug menu.", 20, 20,
+  enj_qfont_write("Hold L+R and press Down+X+Y for the debug menu.", 20, 20,
                   PVR_LIST_PT_POLY);
 }
 

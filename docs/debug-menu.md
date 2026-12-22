@@ -57,8 +57,10 @@ alive while it can open. `data` is passed to every callback.
 
 ## Opening and closing
 
-Holding both triggers and pressing Up+X+Y opens the registered menu on any
-controller. The triggers must be down before the last of the three buttons,
+Holding both triggers and pressing Down+X+Y opens the registered menu on any
+controller. It is not Up+X+Y: PixelFX's HDMI mods switch resolution on both
+triggers + Up + Y by default, and none of their default hotkeys is part of
+Down+X+Y. `enj_debug_menu_combo_set()` sets other buttons. The triggers must be down before the last of the three buttons,
 because `enj_ctrlr_button_combo_raw()` needs a button pressed this frame.
 Nothing opens before `enj_debug_menu_set()` has been called, and
 `enj_debug_menu_set(NULL)` turns the combination off. The combination is read

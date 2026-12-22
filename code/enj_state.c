@@ -80,7 +80,7 @@ void enj_state_init_defaults(void) {
                            .button.raw;
 #ifdef ENJ_DEBUG_MENU
   state.debug_menu_pattern =
-      ((enj_ctrlr_state_t){.button = {.UP = ENJ_BUTTON_DOWN,
+      ((enj_ctrlr_state_t){.button = {.DOWN = ENJ_BUTTON_DOWN,
                                       .X = ENJ_BUTTON_DOWN,
                                       .Y = ENJ_BUTTON_DOWN}})
           .button.raw;
