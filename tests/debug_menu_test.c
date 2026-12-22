@@ -185,7 +185,7 @@ static enj_debug_menu_t menu = {
 static void open_menu(void) {
   pad.ltrigger = 255;
   pad.rtrigger = 255;
-  press(UP | X | Y);
+  press(DOWN | X | Y);
   frame();
   assert(enj_mode_get() == &menu_mode);
   pad.ltrigger = 0;
@@ -203,7 +203,7 @@ static void close_menu(void) {
 }
 
 static void test_combination(void) {
-  uint32_t combo = UP | X | Y;
+  uint32_t combo = DOWN | X | Y;
 
   enj_debug_menu_combo_set(combo);
   press(combo);
@@ -229,7 +229,7 @@ static void test_combination(void) {
   assert(enj_mode_get() == &menu_mode);
   assert(opened == 1);
   assert(game_frames == game_ran);
-  // The press of Up that completed the combination did not move the cursor.
+  // The press of Down that completed the combination did not move the cursor.
   assert(pad.button.raw == combo);
   assert(menu.selected == 0);
   assert(behind_frames == 1);
@@ -373,7 +373,7 @@ static void test_repeat(void) {
   close_menu();
   pad.ltrigger = 255;
   pad.rtrigger = 255;
-  press(UP | X | Y);
+  press(DOWN | X | Y);
   frame();
   hold(RIGHT);
   for (int i = 0; i < 2 * ENJ_MENU_REPEAT_DELAY; i++) {
@@ -520,7 +520,7 @@ int main(void) {
   enj_mode_t game = {.name = "game", .mode_updater = game_update};
 
   assert(enj_mode_push(&game) == 1);
-  test_state.debug_menu_pattern = UP | X | Y;
+  test_state.debug_menu_pattern = DOWN | X | Y;
   test_state.video.pvr_params.opb_sizes[PVR_LIST_TR_POLY] = PVR_BINSIZE_16;
   assert(enj_debug_menu_open(&pad) == 0);
 

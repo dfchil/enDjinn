@@ -92,8 +92,9 @@ typedef struct {
  * @param menu Menu to open, or NULL to turn the combination off
  *
  * @note Nothing opens until this is called. The default combination is
- * Up + X + Y with both triggers held; the triggers must be down before the
- * last of the buttons is pressed.
+ * Down + X + Y with both triggers held; the triggers must be down before the
+ * last of the buttons is pressed. Not Up: PixelFX's HDMI mods switch
+ * resolution on both triggers + Up + Y.
  */
 void enj_debug_menu_set(enj_debug_menu_t *menu);
 

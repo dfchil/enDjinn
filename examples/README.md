@@ -73,7 +73,7 @@ between a main mode, an information mode, and short animation modes.
 ## enj_debug_menu
 
 Builds in the optional [debug menu](../docs/debug-menu.md). Hold both triggers
-and press Up+X+Y to freeze the moving squares and change them from choice,
+and press Down+X+Y to freeze the moving squares and change them from choice,
 integer and float rows.
 
 ## enj_flat_modifiers
