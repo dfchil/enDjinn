@@ -142,6 +142,7 @@ that a Dreamcast controller would report.
 - `pvr_list_finish` is accepted; list identity is captured by
   `pvr_list_begin`
 - `pvr_wait_ready` and `pvr_wait_render_done` are accepted no-ops
+- `pvr_get_stats` fills every field with 0
 - `vid_border_color` has no visible host equivalent
 
 ## Not Implemented Yet

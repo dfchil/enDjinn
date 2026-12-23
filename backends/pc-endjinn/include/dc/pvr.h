@@ -70,6 +70,8 @@ typedef enum pvr_txr_shading_mode {
 } pvr_txr_shading_mode_t;
 
 #define PVR_TXRALPHA_ENABLE 0
+#define PVR_ALPHA_DISABLE 0
+#define PVR_ALPHA_ENABLE 1
 #define PVR_UVCLAMP_NONE 0
 #define PVR_UVCLAMP_V 1
 #define PVR_UVCLAMP_U 2
@@ -565,6 +567,19 @@ static inline void pvr_mod_compile(pvr_mod_hdr_t *hdr, pvr_list_t list,
            : 0u);
   hdr->oargb = mode;
   hdr->argb = 0xffffffffu;
+}
+
+/* KOS's render statistics. pc-enDjinn keeps none: every field reads 0. */
+typedef struct pvr_stats {
+  uint64_t frame_last_time, reg_last_time, rnd_last_time, buf_last_time;
+  size_t frame_count, vbl_count, vtx_buffer_used, vtx_buffer_used_max;
+  float frame_rate;
+  uint32_t enabled_list_mask;
+} pvr_stats_t;
+
+static inline int pvr_get_stats(pvr_stats_t *stat) {
+  memset(stat, 0, sizeof(*stat));
+  return 0;
 }
 
 #endif
