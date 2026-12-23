@@ -2433,7 +2433,10 @@ bool draw_frame(const FrameDrawData &frame)
                     TranslucentVariant::modifier_depth,
                     g_modifier_translucent_depth_pipeline, batch.blend_src,
                     batch.blend_dst);
-            } else if (batch.alpha_cutout || batch.list == PVR_LIST_PT_POLY) {
+            } else if ((batch.alpha_cutout && batch.list != PVR_LIST_TR_POLY) ||
+                       batch.list == PVR_LIST_PT_POLY) {
+                /* KOS's gen.alpha on a translucent face only lets its alpha
+                 * count (TSP UseAlpha): it blends, it is not cut out. */
                 const bool gequal = batch.depth_cmp == PVR_DEPTHCMP_GEQUAL;
                 pipeline = batch.depth_write
                     ? (gequal ? g_punch_through_gequal_pipeline
