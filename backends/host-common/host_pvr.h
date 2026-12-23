@@ -39,6 +39,11 @@ struct QueuedPrimitive {
    * apply them to the translucent list only. */
   uint32_t blend_src;
   uint32_t blend_dst;
+  /* The secondary accumulation buffer (acc2_dst, acc2_src below). The
+   * backends apply it to the translucent list only. */
+  uint32_t acc2;
+  /* gen.fog_type (PVR_FOG_*). */
+  uint32_t fog_type{PVR_FOG_DISABLE};
   bool textured;
   pvr_ptr_t texture;
   uint32_t texture_format;
@@ -92,10 +97,38 @@ constexpr BlendFactor blend_factor(uint32_t pvr_factor, bool source) {
   }
 }
 
+/* The PVR's secondary accumulation buffer, from a header's blend.dst_enable
+ * and src_enable. acc2_dst: the polygon blends into it instead of the frame
+ * ("other colour" is then its colour); acc2_src: its colour is the blend's
+ * source instead of the polygon's. Both at once change nothing, as on the
+ * console. */
+constexpr uint32_t acc2_dst = 1u;
+constexpr uint32_t acc2_src = 2u;
+
 /* KOS's translucent default, SRCALPHA / INVSRCALPHA. */
 constexpr bool blend_is_default(uint32_t src, uint32_t dst) {
   return src == PVR_BLEND_SRCALPHA && dst == PVR_BLEND_INVSRCALPHA;
 }
+
+/* The PVR's fog registers, as KOS's pvr_fog_* functions set them. */
+struct FogState {
+  /* FOG_TABLE: 128 entries, farthest first. Entry i covers the scaled 1/w
+   * from 2^(i/16) * (16 + i%16) / 16 to the next entry's start; its high
+   * byte is the fog there, its low byte the fog at the segment's end. */
+  std::array<uint16_t, 128> table{};
+  /* FOG_DENSITY: the 1/w scale, bits 15-8 a mantissa over 128, bits 7-0 a
+   * signed power of two. KOS's pvr_init sets 0xff07 (255). */
+  uint32_t density{0xff07u};
+  uint32_t table_color{0x007f7f7fu};  /* FOG_COL_RAM, xRGB */
+  uint32_t vertex_color{0x007f7f7fu}; /* FOG_COL_VERT, xRGB */
+};
+
+const FogState &fog();
+/* FOG_DENSITY as a float. */
+float fog_scale(uint32_t density);
+/* The table's fog (0 none, 1 full) for a pixel's 1/w, as the PVR looks it
+ * up. The backends' shaders do the same. */
+float fog_table_value(const FogState &state, float inverse_w);
 
 struct DecodedMip {
   uint32_t width;

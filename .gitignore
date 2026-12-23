@@ -41,6 +41,7 @@ tests/debug_menu_test
 tests/public_api_cpp_test
 tests/resource_safety_test
 tests/texture_shim_test
+tests/fog_test
 tests/translucent_sort_test
 tests/web_frame_test
 tests/render_hooks_test

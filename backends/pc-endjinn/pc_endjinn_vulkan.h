@@ -27,8 +27,6 @@ void pvr_list_begin(pvr_list_t list);
 void pvr_list_finish();
 void pvr_wait_render_done();
 void pvr_set_pal_format(pvr_palfmt_t mode);
-void pvr_fog_table_color(float a, float r, float g, float b);
-void pvr_fog_table_linear(float start, float end);
 void *pvr_dr_target();
 void pvr_dr_commit(void *ptr);
 

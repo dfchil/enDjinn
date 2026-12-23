@@ -138,6 +138,11 @@ const FrameDrawData &build_frame(const vid_mode_t &video_mode,
       (void)enj_host_translucent_sort::sort(primitives);
     }
     for (const QueuedPrimitive *primitive : primitives) {
+      /* No secondary accumulation buffer here (pc-enDjinn has one): its
+       * translucent faces are left out rather than drawn into the frame. */
+      if (list == PVR_LIST_TR_POLY && primitive->acc2 != 0u) {
+        continue;
+      }
       const bool same = !g_frame.batches.empty() &&
                         g_frame.batches.back().list == list &&
                         g_frame.batches.back().depth_test ==

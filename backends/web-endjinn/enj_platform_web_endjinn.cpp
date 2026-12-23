@@ -54,8 +54,6 @@ void pvr_txr_load_ex(const void *source, pvr_ptr_t destination,
                      uint32_t width, uint32_t height, uint32_t flags) {
   enj_host_pvr::texture_load_ex(source, destination, width, height, flags);
 }
-void pvr_fog_table_color(float, float, float, float) {}
-void pvr_fog_table_linear(float, float) {}
 void *pvr_dr_target(void) { return enj_host_pvr::dr_target(); }
 void pvr_dr_commit(void *ptr) { enj_host_pvr::dr_commit(ptr); }
 

@@ -34,7 +34,6 @@ the selected backend owns SDL, Vulkan, and host input details.
   sideband used by the shared Dream Driving submitter
 - ARGB vertex color conversion; a vertex color of 0 (transparent black) is
   the vertex's own, as on the PVR, not the header's
-- backface culling disabled for 2D packet compatibility
 - inverse-Z depth testing with `VK_COMPARE_OP_GREATER`
 - opaque (`PVR_LIST_OP_POLY`) depth-tested, depth-writing draws
 - punch-through (`PVR_LIST_PT_POLY`) depth-writing draws with alpha cutoff
@@ -46,6 +45,30 @@ the selected backend owns SDL, Vulkan, and host input details.
   punch-through draws ignore them. A pair other than the default
   `SRCALPHA` / `INVSRCALPHA` gets its Vulkan pipeline when it is first drawn.
   web-enDjinn does the same with `glBlendFuncSeparate`
+- the PVR's secondary accumulation buffer (`blend.dst_enable` /
+  `blend.src_enable`, TSP bits 24 and 25) on translucent draws: a second
+  colour attachment. With `dst_enable` the face blends into it and leaves
+  the frame alone; "other colour" is then the buffer's colour, and alpha
+  blends with the same factors. With `src_enable` the buffer's colour and
+  alpha are the blend's source in place of the face's. Both at once draw
+  nothing, as on the console. The buffer starts each frame cleared to zero;
+  the console's starts each tile with the previous tile's picture, so a
+  program clears it before it uses it either way. Faces that write it and
+  faces that read it are ordered by a barrier where one follows the other.
+  web-enDjinn leaves these faces out
+- the PVR's fog, per polygon by `gen.fog_type` (KOS's default is
+  `PVR_FOG_DISABLE`): table fog blends to the table colour by the 128-entry
+  fog table, looked up per pixel by its 1/w scaled by `FOG_DENSITY` as the
+  PVR does; vertex fog blends to the vertex fog colour by the offset colour's
+  alpha (textured polygons with `gen.specular`); table mode 2 draws the table
+  colour with the table's fog as alpha. KOS's `pvr_fog_table_color`,
+  `pvr_fog_vertex_color`, `pvr_fog_far_depth`, `pvr_fog_table_linear`,
+  `pvr_fog_table_exp`, `pvr_fog_table_exp2` and `pvr_fog_table_custom` fill
+  the host's fog registers as they fill the PVR's. Fog clamping
+  (`gen.fog_clamp`) is not drawn; web-enDjinn keeps the registers but draws
+  no fog yet
+- backface culling by `gen.culling` (`PVR_CULLING_CCW` / `PVR_CULLING_CW`)
+  on the CPU, per triangle
 - overlap-aware back-to-front translucent sorting when PVR autosort is enabled,
   with stable average-depth fallback for intersecting or cyclic geometry
 - submission-order translucent drawing when PVR autosort is disabled
@@ -119,14 +142,15 @@ that a Dreamcast controller would report.
 - `pvr_list_finish` is accepted; list identity is captured by
   `pvr_list_begin`
 - `pvr_wait_ready` and `pvr_wait_render_done` are accepted no-ops
-- `pvr_fog_table_color` and `pvr_fog_table_linear` do not affect Vulkan output
+- `pvr_get_stats` fills every field with 0
 - `vid_border_color` has no visible host equivalent
 
 ## Not Implemented Yet
 
-- PVR culling modes and complete depth, fog, and material-state decoding
-- blend factors on the opaque and punch-through lists, and the blend source
-  and destination select (accumulation buffers)
+- `PVR_CULLING_SMALL`, the depth compares other than `GREATER`, `GEQUAL` and
+  `ALWAYS`, fog clamping, and complete material-state decoding
+- blend factors on the opaque and punch-through lists, and the
+  accumulation-buffer select on them
 - PVR bump-map lighting semantics
 - tile-accurate Dreamcast translucent sorting for intersecting/cyclic geometry
 - configurable controller mappings and VMU LCD output

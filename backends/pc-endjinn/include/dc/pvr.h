@@ -70,6 +70,8 @@ typedef enum pvr_txr_shading_mode {
 } pvr_txr_shading_mode_t;
 
 #define PVR_TXRALPHA_ENABLE 0
+#define PVR_ALPHA_DISABLE 0
+#define PVR_ALPHA_ENABLE 1
 #define PVR_UVCLAMP_NONE 0
 #define PVR_UVCLAMP_V 1
 #define PVR_UVCLAMP_U 2
@@ -89,6 +91,10 @@ typedef enum pvr_txr_shading_mode {
 #define PVR_BLEND_INVSRCALPHA 5
 #define PVR_BLEND_DESTALPHA 6
 #define PVR_BLEND_INVDESTALPHA 7
+/* blend.src_enable / blend.dst_enable: the PVR's secondary accumulation
+ * buffer as the blend's source, or as where it blends to. */
+#define PVR_BLEND_DISABLE 0
+#define PVR_BLEND_ENABLE 1
 #define PVR_MODIFIER_OTHER_POLY 0
 #define PVR_MODIFIER_INCLUDE_LAST_POLY 1
 #define PVR_MODIFIER_EXCLUDE_LAST_POLY 2
@@ -117,6 +123,8 @@ typedef struct pvr_context_txr {
   int height;
   pvr_ptr_t base;
   pvr_filter_mode_t filter;
+  int mipmap;      /* KOS's txr.mipmap: the texture holds its smaller levels */
+  int mipmap_bias; /* KOS's txr.mipmap_bias, which the host doesn't model */
   int alpha;
   int env;
   int uv_clamp;
@@ -125,6 +133,8 @@ typedef struct pvr_context_txr {
 typedef struct pvr_context_blend {
   int src;
   int dst;
+  int src_enable; /* source: the secondary accumulation buffer */
+  int dst_enable; /* destination: the secondary accumulation buffer */
 } pvr_context_blend_t;
 typedef struct pvr_context_depth {
   pvr_depthcmp_mode_t comparison;
@@ -229,7 +239,7 @@ typedef struct pvr_modifier_vol {
 } pvr_modifier_vol_t;
 
 #define PVR_CULLING_CCW 2
-/* As KOS: fog modes (the host draws no fog), shading (PVR_SHADE_FLAT gives
+/* As KOS: fog modes (drawn as the PVR does, see pvr_fog_* below), shading (PVR_SHADE_FLAT gives
  * a triangle its last vertex's colour, as the PVR does), and depth writes,
  * where 0 writes and PVR_DEPTHWRITE_DISABLE does not. */
 #define PVR_FOG_TABLE 0
@@ -279,12 +289,23 @@ static inline uint32_t PVR_PACK_16BIT_UV(float u, float v) {
 #define PC_ENDJINN_PVR_HEADER_BLEND 0x00100000u
 #define PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT 12u
 #define PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT 3u
+/* In the header's oargb, above the texture filter: the PVR's TSP bits 24
+ * (blend into the secondary accumulation buffer) and 25 (the secondary
+ * buffer as the blend's source), from blend.dst_enable and src_enable. */
+#define PC_ENDJINN_PVR_HEADER_FILTER_MASK 0x00ffffffu
+#define PC_ENDJINN_PVR_HEADER_ACC2_DST 0x01000000u
+#define PC_ENDJINN_PVR_HEADER_ACC2_SRC 0x02000000u
 #define PC_ENDJINN_PVR_HEADER_BLEND_MASK \
   (PC_ENDJINN_PVR_HEADER_BLEND | (0x7u << PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT) | \
    (0x7u << PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT))
 /* Bit 21 set: flat shading (gen.shading == PVR_SHADE_FLAT). */
 #define PC_ENDJINN_PVR_HEADER_FLAT 0x00200000u
 #define PC_ENDJINN_PVR_HEADER_CULL_SHIFT 26u
+/* mode3 holds the texture's width in bits 15-0 and its height in bits 29-16,
+ * and in bits 31-30 gen.fog_type XOR PVR_FOG_DISABLE: a header whose mode3
+ * holds only the size, as one built by hand, draws without fog. */
+#define PC_ENDJINN_PVR_HEADER_HEIGHT_MASK 0x3fffu
+#define PC_ENDJINN_PVR_HEADER_FOG_SHIFT 30u
 #define PC_ENDJINN_PVR_HEADER_CULL_MASK (0x3u << PC_ENDJINN_PVR_HEADER_CULL_SHIFT)
 #if ((PC_ENDJINN_PVR_HEADER_DEPTH_WRITE_DISABLE | \
       PC_ENDJINN_PVR_HEADER_DEPTH_TEST_DISABLE | \
@@ -384,8 +405,15 @@ void pvr_mem_free(pvr_ptr_t ptr);
 void pvr_txr_load(const void *src, pvr_ptr_t dst, size_t count);
 void pvr_txr_load_ex(const void *src, pvr_ptr_t dst, uint32_t width,
                      uint32_t height, uint32_t flags);
+/* KOS's fog API. The host keeps the PVR's fog registers (table, density,
+ * colours) and draws each polygon's gen.fog_type with them. */
 void pvr_fog_table_color(float a, float r, float g, float b);
+void pvr_fog_vertex_color(float r, float g, float b);
+void pvr_fog_far_depth(float d);
+void pvr_fog_table_exp2(float density);
+void pvr_fog_table_exp(float density);
 void pvr_fog_table_linear(float start, float end);
+void pvr_fog_table_custom(float *table);
 void *pvr_dr_target(void);
 void pvr_dr_commit(void *ptr);
 PC_ENDJINN_END_DECLS
@@ -398,7 +426,7 @@ static inline void pvr_sprite_cxt_col(pvr_sprite_cxt_t *cxt,
   cxt->blend.src = list > PVR_LIST_OP_MOD ? PVR_BLEND_SRCALPHA : PVR_BLEND_ONE;
   cxt->blend.dst = list > PVR_LIST_OP_MOD ? PVR_BLEND_INVSRCALPHA : PVR_BLEND_ZERO;
   cxt->gen.culling = PVR_CULLING_CCW;
-  cxt->gen.fog_type = PVR_FOG_TABLE;
+  cxt->gen.fog_type = PVR_FOG_DISABLE; /* KOS's default */
   cxt->gen.specular = 0;
   cxt->gen.shading = PVR_SHADE_GOURAUD;
   cxt->depth.comparison = PVR_DEPTHCMP_GREATER;
@@ -425,7 +453,7 @@ static inline void pvr_poly_cxt_col(pvr_poly_cxt_t *cxt, pvr_list_t list) {
   cxt->blend.src = list > PVR_LIST_OP_MOD ? PVR_BLEND_SRCALPHA : PVR_BLEND_ONE;
   cxt->blend.dst = list > PVR_LIST_OP_MOD ? PVR_BLEND_INVSRCALPHA : PVR_BLEND_ZERO;
   cxt->gen.culling = PVR_CULLING_CCW;
-  cxt->gen.fog_type = PVR_FOG_TABLE;
+  cxt->gen.fog_type = PVR_FOG_DISABLE; /* KOS's default */
   cxt->gen.specular = 0;
   cxt->gen.shading = PVR_SHADE_GOURAUD;
   cxt->depth.comparison = PVR_DEPTHCMP_GREATER;
@@ -488,10 +516,17 @@ static inline void pvr_sprite_compile(pvr_sprite_hdr_t *hdr,
       PC_ENDJINN_PVR_HEADER_BLEND |
       (((uint32_t)cxt->blend.src & 0x7u) << PC_ENDJINN_PVR_HEADER_BLEND_SRC_SHIFT) |
       (((uint32_t)cxt->blend.dst & 0x7u) << PC_ENDJINN_PVR_HEADER_BLEND_DST_SHIFT);
-  hdr->mode2 = (uint32_t)cxt->txr.format;
-  hdr->mode3 = (uint32_t)cxt->txr.width | ((uint32_t)cxt->txr.height << 16u);
+  /* KOS compiles txr.mipmap into the texture word's bit 31, where the host
+   * reads PVR_TXRFMT_MIPMAP */
+  hdr->mode2 = (uint32_t)cxt->txr.format |
+               (cxt->txr.mipmap ? PVR_TXRFMT_MIPMAP : 0u);
+  hdr->mode3 = (uint32_t)cxt->txr.width | ((uint32_t)cxt->txr.height << 16u) |
+      ((((uint32_t)cxt->gen.fog_type ^ PVR_FOG_DISABLE) & 0x3u)
+       << PC_ENDJINN_PVR_HEADER_FOG_SHIFT);
   hdr->argb = 0xffffffffu;
-  hdr->oargb = (uint32_t)cxt->txr.filter;
+  hdr->oargb = ((uint32_t)cxt->txr.filter & PC_ENDJINN_PVR_HEADER_FILTER_MASK) |
+      (cxt->blend.dst_enable ? PC_ENDJINN_PVR_HEADER_ACC2_DST : 0u) |
+      (cxt->blend.src_enable ? PC_ENDJINN_PVR_HEADER_ACC2_SRC : 0u);
   const uintptr_t base = (uintptr_t)cxt->txr.base;
   hdr->reserved[0] = (uint32_t)base;
 #if UINTPTR_MAX > UINT32_MAX
@@ -532,6 +567,19 @@ static inline void pvr_mod_compile(pvr_mod_hdr_t *hdr, pvr_list_t list,
            : 0u);
   hdr->oargb = mode;
   hdr->argb = 0xffffffffu;
+}
+
+/* KOS's render statistics. pc-enDjinn keeps none: every field reads 0. */
+typedef struct pvr_stats {
+  uint64_t frame_last_time, reg_last_time, rnd_last_time, buf_last_time;
+  size_t frame_count, vbl_count, vtx_buffer_used, vtx_buffer_used_max;
+  float frame_rate;
+  uint32_t enabled_list_mask;
+} pvr_stats_t;
+
+static inline int pvr_get_stats(pvr_stats_t *stat) {
+  memset(stat, 0, sizeof(*stat));
+  return 0;
 }
 
 #endif

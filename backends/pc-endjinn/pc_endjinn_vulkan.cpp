@@ -55,6 +55,17 @@ VkDeviceMemory g_depth_memory = VK_NULL_HANDLE;
 VkImageView g_depth_view = VK_NULL_HANDLE;
 VkFormat g_depth_format = VK_FORMAT_UNDEFINED;
 VkRenderPass g_render_pass = VK_NULL_HANDLE;
+/* The PVR's secondary accumulation buffer: a second colour attachment the
+ * translucent faces with blend.dst_enable blend into, read back as an input
+ * attachment by those with blend.src_enable. Cleared to zero each frame (the
+ * console's starts each tile with the last tile's picture, which a program
+ * clears before it uses it). */
+VkImage g_acc2_image = VK_NULL_HANDLE;
+VkDeviceMemory g_acc2_memory = VK_NULL_HANDLE;
+VkImageView g_acc2_view = VK_NULL_HANDLE;
+VkDescriptorSetLayout g_acc2_set_layout = VK_NULL_HANDLE;
+VkDescriptorPool g_acc2_pool = VK_NULL_HANDLE;
+VkDescriptorSet g_acc2_set = VK_NULL_HANDLE;
 std::vector<VkFramebuffer> g_framebuffers;
 VkPipelineLayout g_pipeline_layout = VK_NULL_HANDLE;
 VkPipeline g_opaque_pipeline = VK_NULL_HANDLE;
@@ -112,7 +123,7 @@ struct TranslucentRecipe {
     VkPipelineRasterizationStateCreateInfo raster;
     VkPipelineMultisampleStateCreateInfo ms;
     VkPipelineDepthStencilStateCreateInfo depth_state;
-    VkPipelineColorBlendAttachmentState blend_att;
+    VkPipelineColorBlendAttachmentState blend_att[2]; // the frame, acc2
     VkPipelineColorBlendStateCreateInfo blend;
     VkGraphicsPipelineCreateInfo pipe;
 };
@@ -120,8 +131,8 @@ TranslucentRecipe g_translucent_recipe{};
 VkShaderModule g_vert_module = VK_NULL_HANDLE;
 VkShaderModule g_frag_module = VK_NULL_HANDLE;
 VkShaderModule g_modifier_frag_module = VK_NULL_HANDLE;
-/* Keyed by variant << 6 | PVR src << 3 | PVR dst; never holds the default
- * pair, whose pipelines are the fixed ones above. */
+/* Keyed by variant << 8 | acc2 << 6 | PVR src << 3 | PVR dst; never holds
+ * the default pair without acc2, whose pipelines are the fixed ones above. */
 std::map<uint32_t, VkPipeline> g_translucent_blend_pipelines;
 VkDescriptorSetLayout g_texture_set_layout = VK_NULL_HANDLE;
 VkDescriptorPool g_descriptor_pool = VK_NULL_HANDLE;
@@ -138,6 +149,8 @@ VkDeviceMemory g_vertex_memory = VK_NULL_HANDLE;
 size_t g_vertex_capacity = 0u;
 VkBuffer g_translucent_modifier_buffer = VK_NULL_HANDLE;
 VkDeviceMemory g_translucent_modifier_memory = VK_NULL_HANDLE;
+VkBuffer g_fog_buffer = VK_NULL_HANDLE;
+VkDeviceMemory g_fog_memory = VK_NULL_HANDLE;
 uint64_t g_presented_frames = 0u;
 bool g_translucent_autosort = true;
 bool g_fsaa_enabled = false;
@@ -157,8 +170,17 @@ struct TexturePush {
     uint32_t texture_mode;  // DrawBatch::texture_mode (MODULATEALPHA when untextured)
     uint32_t modifier_count;
     uint32_t modifier_area;
-    uint32_t reserved0;
-    uint32_t reserved1;
+    uint32_t acc2_source; // 1: the blend's source is the acc2 buffer
+    uint32_t fog_type;  // DrawBatch::fog_type, PVR_FOG_*
+};
+
+/* The PVR's fog registers for the shaders (std140, binding 4). */
+struct GpuFog {
+    uint32_t table[128];
+    float table_color[4];
+    float vertex_color[4];
+    float scale;
+    float reserved[3];
 };
 
 using pc_endjinn::DrawBatch;
@@ -488,41 +510,54 @@ bool create_readback_buffer(VkDeviceSize size, VkBuffer &buffer,
     return true;
 }
 
-bool create_translucent_modifier_buffer()
+/* A host-visible, coherent buffer the CPU rewrites between frames. */
+bool create_host_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                        VkBuffer &buffer, VkDeviceMemory &memory)
 {
-    const VkDeviceSize size = static_cast<VkDeviceSize>(
-        enj_host_limits::translucent_modifier_triangles) *
-        sizeof(GpuModifierTriangle);
     VkBufferCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = size;
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(g_device, &info, nullptr,
-                       &g_translucent_modifier_buffer) != VK_SUCCESS) {
+    if (vkCreateBuffer(g_device, &info, nullptr, &buffer) != VK_SUCCESS) {
         return false;
     }
     VkMemoryRequirements req{};
-    vkGetBufferMemoryRequirements(g_device, g_translucent_modifier_buffer, &req);
+    vkGetBufferMemoryRequirements(g_device, buffer, &req);
     VkMemoryAllocateInfo alloc{};
     alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     alloc.allocationSize = req.size;
     alloc.memoryTypeIndex = find_memory_type(
         req.memoryTypeBits,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (vkAllocateMemory(g_device, &alloc, nullptr,
-                         &g_translucent_modifier_memory) != VK_SUCCESS ||
-        vkBindBufferMemory(g_device, g_translucent_modifier_buffer,
-                           g_translucent_modifier_memory, 0u) != VK_SUCCESS) {
-        if (g_translucent_modifier_memory != VK_NULL_HANDLE) {
-            vkFreeMemory(g_device, g_translucent_modifier_memory, nullptr);
-            g_translucent_modifier_memory = VK_NULL_HANDLE;
+    if (vkAllocateMemory(g_device, &alloc, nullptr, &memory) != VK_SUCCESS ||
+        vkBindBufferMemory(g_device, buffer, memory, 0u) != VK_SUCCESS) {
+        if (memory != VK_NULL_HANDLE) {
+            vkFreeMemory(g_device, memory, nullptr);
+            memory = VK_NULL_HANDLE;
         }
-        vkDestroyBuffer(g_device, g_translucent_modifier_buffer, nullptr);
-        g_translucent_modifier_buffer = VK_NULL_HANDLE;
+        vkDestroyBuffer(g_device, buffer, nullptr);
+        buffer = VK_NULL_HANDLE;
         return false;
     }
     return true;
+}
+
+bool create_translucent_modifier_buffer()
+{
+    return create_host_buffer(
+        static_cast<VkDeviceSize>(
+            enj_host_limits::translucent_modifier_triangles) *
+            sizeof(GpuModifierTriangle),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, g_translucent_modifier_buffer,
+        g_translucent_modifier_memory);
+}
+
+bool create_fog_buffer()
+{
+    return create_host_buffer(sizeof(GpuFog),
+                              VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                              g_fog_buffer, g_fog_memory);
 }
 
 void load_screenshot_request_from_environment()
@@ -779,7 +814,7 @@ void write_texture_descriptor(const GpuTexture &texture)
         {index.sampler, index.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {g_palette_texture.sampler, g_palette_texture.view,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-    VkWriteDescriptorSet writes[4]{};
+    VkWriteDescriptorSet writes[5]{};
     for (uint32_t i = 0u; i < 3u; i++) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[i].dstSet = texture.descriptor;
@@ -796,7 +831,14 @@ void write_texture_descriptor(const GpuTexture &texture)
     writes[3].descriptorCount = 1u;
     writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     writes[3].pBufferInfo = &modifier_buffer;
-    vkUpdateDescriptorSets(g_device, 4u, writes, 0u, nullptr);
+    VkDescriptorBufferInfo fog_buffer{g_fog_buffer, 0u, VK_WHOLE_SIZE};
+    writes[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[4].dstSet = texture.descriptor;
+    writes[4].dstBinding = 4u;
+    writes[4].descriptorCount = 1u;
+    writes[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[4].pBufferInfo = &fog_buffer;
+    vkUpdateDescriptorSets(g_device, 5u, writes, 0u, nullptr);
 }
 
 bool allocate_texture_descriptor(GpuTexture &texture)
@@ -976,6 +1018,14 @@ void destroy_frame_resources()
         vkFreeMemory(g_device, g_translucent_modifier_memory, nullptr);
         g_translucent_modifier_memory = VK_NULL_HANDLE;
     }
+    if (g_fog_buffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(g_device, g_fog_buffer, nullptr);
+        g_fog_buffer = VK_NULL_HANDLE;
+    }
+    if (g_fog_memory != VK_NULL_HANDLE) {
+        vkFreeMemory(g_device, g_fog_memory, nullptr);
+        g_fog_memory = VK_NULL_HANDLE;
+    }
     if (g_vertex_buffer != VK_NULL_HANDLE) {
         vkDestroyBuffer(g_device, g_vertex_buffer, nullptr);
         g_vertex_buffer = VK_NULL_HANDLE;
@@ -1086,6 +1136,15 @@ void destroy_frame_resources()
         vkDestroyDescriptorSetLayout(g_device, g_texture_set_layout, nullptr);
         g_texture_set_layout = VK_NULL_HANDLE;
     }
+    if (g_acc2_pool != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(g_device, g_acc2_pool, nullptr);
+        g_acc2_pool = VK_NULL_HANDLE;
+        g_acc2_set = VK_NULL_HANDLE;
+    }
+    if (g_acc2_set_layout != VK_NULL_HANDLE) {
+        vkDestroyDescriptorSetLayout(g_device, g_acc2_set_layout, nullptr);
+        g_acc2_set_layout = VK_NULL_HANDLE;
+    }
     for (VkFramebuffer framebuffer : g_framebuffers) {
         vkDestroyFramebuffer(g_device, framebuffer, nullptr);
     }
@@ -1105,6 +1164,18 @@ void destroy_frame_resources()
     if (g_depth_memory != VK_NULL_HANDLE) {
         vkFreeMemory(g_device, g_depth_memory, nullptr);
         g_depth_memory = VK_NULL_HANDLE;
+    }
+    if (g_acc2_view != VK_NULL_HANDLE) {
+        vkDestroyImageView(g_device, g_acc2_view, nullptr);
+        g_acc2_view = VK_NULL_HANDLE;
+    }
+    if (g_acc2_image != VK_NULL_HANDLE) {
+        vkDestroyImage(g_device, g_acc2_image, nullptr);
+        g_acc2_image = VK_NULL_HANDLE;
+    }
+    if (g_acc2_memory != VK_NULL_HANDLE) {
+        vkFreeMemory(g_device, g_acc2_memory, nullptr);
+        g_acc2_memory = VK_NULL_HANDLE;
     }
     if (g_offscreen_color_view != VK_NULL_HANDLE) {
         vkDestroyImageView(g_device, g_offscreen_color_view, nullptr);
@@ -1339,6 +1410,46 @@ bool create_depth_resources()
     return vkCreateImageView(g_device, &view, nullptr, &g_depth_view) == VK_SUCCESS;
 }
 
+bool create_acc2_resources()
+{
+    VkImageCreateInfo image{};
+    image.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    image.imageType = VK_IMAGE_TYPE_2D;
+    image.extent = {g_extent.width, g_extent.height, 1u};
+    image.mipLevels = 1u;
+    image.arrayLayers = 1u;
+    image.format = g_swapchain_format;
+    image.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    image.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+        VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+    image.samples = VK_SAMPLE_COUNT_1_BIT;
+    image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateImage(g_device, &image, nullptr, &g_acc2_image) != VK_SUCCESS) {
+        return false;
+    }
+    VkMemoryRequirements req{};
+    vkGetImageMemoryRequirements(g_device, g_acc2_image, &req);
+    VkMemoryAllocateInfo mem{};
+    mem.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    mem.allocationSize = req.size;
+    mem.memoryTypeIndex = find_memory_type(
+        req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (vkAllocateMemory(g_device, &mem, nullptr, &g_acc2_memory) != VK_SUCCESS ||
+        vkBindImageMemory(g_device, g_acc2_image, g_acc2_memory, 0u) != VK_SUCCESS) {
+        return false;
+    }
+    VkImageViewCreateInfo view{};
+    view.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    view.image = g_acc2_image;
+    view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    view.format = g_swapchain_format;
+    view.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    view.subresourceRange.levelCount = 1u;
+    view.subresourceRange.layerCount = 1u;
+    return vkCreateImageView(g_device, &view, nullptr, &g_acc2_view) == VK_SUCCESS;
+}
+
 VkBlendFactor vk_blend_factor(uint32_t pvr_factor, bool source)
 {
     using enj_host_pvr::BlendFactor;
@@ -1361,17 +1472,20 @@ VkBlendFactor vk_blend_factor(uint32_t pvr_factor, bool source)
     return VK_BLEND_FACTOR_ONE;
 }
 
-/* Builds one translucent pipeline from the recipe. The header's factors
- * blend the colour; alpha keeps the default blend for every pair. */
+/* Builds one translucent pipeline from the recipe. Into the frame, the
+ * header's factors blend the colour and alpha keeps the default blend for
+ * every pair. Into the acc2 buffer (acc2_dst) the frame is left alone and
+ * the factors blend alpha too, as the PVR's do: a later acc2_src face reads
+ * that alpha. */
 bool create_translucent_pipeline(TranslucentVariant variant, uint32_t src,
-                                 uint32_t dst, VkPipeline *out)
+                                 uint32_t dst, uint32_t acc2, VkPipeline *out)
 {
     TranslucentRecipe r = g_translucent_recipe;
     r.vertex_input.pVertexBindingDescriptions = &r.binding;
     r.vertex_input.pVertexAttributeDescriptions = r.attrs;
     r.viewport_state.pViewports = &r.viewport;
     r.viewport_state.pScissors = &r.scissor;
-    r.blend.pAttachments = &r.blend_att;
+    r.blend.pAttachments = r.blend_att;
     r.pipe.pStages = r.stages;
     r.pipe.pVertexInputState = &r.vertex_input;
     r.pipe.pInputAssemblyState = &r.assembly;
@@ -1395,13 +1509,22 @@ bool create_translucent_pipeline(TranslucentVariant variant, uint32_t src,
                 variant == TranslucentVariant::write_gequal
             ? VK_COMPARE_OP_GREATER_OR_EQUAL
             : VK_COMPARE_OP_GREATER;
-    r.blend_att.blendEnable = VK_TRUE;
-    r.blend_att.srcColorBlendFactor = vk_blend_factor(src, true);
-    r.blend_att.dstColorBlendFactor = vk_blend_factor(dst, false);
-    r.blend_att.colorBlendOp = VK_BLEND_OP_ADD;
-    r.blend_att.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-    r.blend_att.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
-    r.blend_att.alphaBlendOp = VK_BLEND_OP_ADD;
+    const bool into_acc2 = acc2 == enj_host_pvr::acc2_dst;
+    VkPipelineColorBlendAttachmentState &att = r.blend_att[into_acc2 ? 1 : 0];
+    att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    att.blendEnable = VK_TRUE;
+    att.srcColorBlendFactor = vk_blend_factor(src, true);
+    att.dstColorBlendFactor = vk_blend_factor(dst, false);
+    att.colorBlendOp = VK_BLEND_OP_ADD;
+    att.srcAlphaBlendFactor = into_acc2 ? att.srcColorBlendFactor : VK_BLEND_FACTOR_ONE;
+    att.dstAlphaBlendFactor = into_acc2 ? att.dstColorBlendFactor
+                                        : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    att.alphaBlendOp = VK_BLEND_OP_ADD;
+    if (into_acc2) {
+        r.blend_att[0].colorWriteMask = 0u;
+        r.blend_att[0].blendEnable = VK_FALSE;
+    }
     return vkCreateGraphicsPipelines(g_device, VK_NULL_HANDLE, 1u, &r.pipe,
                                      nullptr, out) == VK_SUCCESS;
 }
@@ -1411,25 +1534,26 @@ bool create_translucent_pipeline(TranslucentVariant variant, uint32_t src,
  * the pipelines are made again. A pair that fails to build draws with the
  * default blend. */
 VkPipeline translucent_pipeline(TranslucentVariant variant, VkPipeline fixed,
-                                uint32_t src, uint32_t dst)
+                                uint32_t src, uint32_t dst, uint32_t acc2 = 0u)
 {
     src &= 7u;
     dst &= 7u;
-    if (enj_host_pvr::blend_is_default(src, dst)) {
+    acc2 &= 3u;
+    if (acc2 == 0u && enj_host_pvr::blend_is_default(src, dst)) {
         return fixed;
     }
-    const uint32_t key =
-        (static_cast<uint32_t>(variant) << 6u) | (src << 3u) | dst;
+    const uint32_t key = (static_cast<uint32_t>(variant) << 8u) |
+        (acc2 << 6u) | (src << 3u) | dst;
     const auto found = g_translucent_blend_pipelines.find(key);
     if (found != g_translucent_blend_pipelines.end()) {
         return found->second != VK_NULL_HANDLE ? found->second : fixed;
     }
     VkPipeline pipeline = VK_NULL_HANDLE;
-    if (!create_translucent_pipeline(variant, src, dst, &pipeline)) {
+    if (!create_translucent_pipeline(variant, src, dst, acc2, &pipeline)) {
         std::fprintf(stderr,
-                     "pc-enDjinn: no pipeline for blend %u/%u; using the "
-                     "default blend\n",
-                     src, dst);
+                     "pc-enDjinn: no pipeline for blend %u/%u (acc2 %u); "
+                     "using the default blend\n",
+                     src, dst, acc2);
         pipeline = VK_NULL_HANDLE;
     }
     g_translucent_blend_pipelines.emplace(key, pipeline);
@@ -1455,18 +1579,37 @@ bool create_render_pipeline()
     depth.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     depth.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     depth.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-    VkAttachmentReference color_ref{};
-    color_ref.attachment = 0u;
-    color_ref.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    /* The acc2 buffer, written as colour attachment 1 and read as input
+     * attachment 0 in the same subpass: GENERAL for both. */
+    VkAttachmentDescription acc2{};
+    acc2.format = g_swapchain_format;
+    acc2.samples = VK_SAMPLE_COUNT_1_BIT;
+    acc2.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    acc2.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    acc2.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    acc2.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    acc2.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    acc2.finalLayout = VK_IMAGE_LAYOUT_GENERAL;
+    VkAttachmentReference color_ref[2]{};
+    color_ref[0].attachment = 0u;
+    color_ref[0].layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color_ref[1].attachment = 2u;
+    color_ref[1].layout = VK_IMAGE_LAYOUT_GENERAL;
+    VkAttachmentReference acc2_input_ref{};
+    acc2_input_ref.attachment = 2u;
+    acc2_input_ref.layout = VK_IMAGE_LAYOUT_GENERAL;
     VkAttachmentReference depth_ref{};
     depth_ref.attachment = 1u;
     depth_ref.layout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
     VkSubpassDescription subpass{};
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-    subpass.colorAttachmentCount = 1u;
-    subpass.pColorAttachments = &color_ref;
+    subpass.colorAttachmentCount = 2u;
+    subpass.pColorAttachments = color_ref;
+    subpass.inputAttachmentCount = 1u;
+    subpass.pInputAttachments = &acc2_input_ref;
     subpass.pDepthStencilAttachment = &depth_ref;
-    VkSubpassDependency dep{};
+    VkSubpassDependency deps[2]{};
+    VkSubpassDependency &dep = deps[0];
     dep.srcSubpass = VK_SUBPASS_EXTERNAL;
     dep.dstSubpass = 0u;
     dep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
@@ -1475,27 +1618,40 @@ bool create_render_pipeline()
         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
     dep.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
         VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    const VkAttachmentDescription attachments[2] = {color, depth};
+    /* Within the subpass, between faces that write the acc2 buffer and
+     * faces that read it (acc2_barrier). */
+    deps[1].srcSubpass = 0u;
+    deps[1].dstSubpass = 0u;
+    deps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    deps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    deps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    deps[1].dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT |
+        VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    deps[1].dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT;
+    const VkAttachmentDescription attachments[3] = {color, depth, acc2};
     VkRenderPassCreateInfo render_pass{};
     render_pass.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
-    render_pass.attachmentCount = 2u;
+    render_pass.attachmentCount = 3u;
     render_pass.pAttachments = attachments;
     render_pass.subpassCount = 1u;
     render_pass.pSubpasses = &subpass;
-    render_pass.dependencyCount = 1u;
-    render_pass.pDependencies = &dep;
+    render_pass.dependencyCount = 2u;
+    render_pass.pDependencies = deps;
     if (vkCreateRenderPass(g_device, &render_pass, nullptr, &g_render_pass) != VK_SUCCESS) {
         return false;
     }
     const size_t framebuffer_count = g_offscreen_capture ? 1u : g_swapchain_views.size();
     g_framebuffers.resize(framebuffer_count);
     for (size_t i = 0; i < framebuffer_count; i++) {
-        VkImageView attachments_for_fb[2] = {
-            g_offscreen_capture ? g_offscreen_color_view : g_swapchain_views[i], g_depth_view};
+        VkImageView attachments_for_fb[3] = {
+            g_offscreen_capture ? g_offscreen_color_view : g_swapchain_views[i], g_depth_view,
+            g_acc2_view};
         VkFramebufferCreateInfo fb{};
         fb.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
         fb.renderPass = g_render_pass;
-        fb.attachmentCount = 2u;
+        fb.attachmentCount = 3u;
         fb.pAttachments = attachments_for_fb;
         fb.width = g_extent.width;
         fb.height = g_extent.height;
@@ -1576,14 +1732,17 @@ bool create_render_pipeline()
     depth_state.depthTestEnable = VK_TRUE;
     depth_state.depthWriteEnable = VK_TRUE;
     depth_state.depthCompareOp = VK_COMPARE_OP_GREATER;
-    VkPipelineColorBlendAttachmentState blend_att{};
+    /* Every pipeline writes the frame (attachment 0) only; the acc2 buffer
+     * (attachment 1) only the translucent ones built for it. */
+    VkPipelineColorBlendAttachmentState blend_atts[2]{};
+    VkPipelineColorBlendAttachmentState &blend_att = blend_atts[0];
     blend_att.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
         VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo blend{};
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    blend.attachmentCount = 1u;
-    blend.pAttachments = &blend_att;
-    VkDescriptorSetLayoutBinding texture_bindings[4]{};
+    blend.attachmentCount = 2u;
+    blend.pAttachments = blend_atts;
+    VkDescriptorSetLayoutBinding texture_bindings[5]{};
     for (uint32_t i = 0u; i < 3u; i++) {
         texture_bindings[i].binding = i;
         texture_bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1594,36 +1753,82 @@ bool create_render_pipeline()
     texture_bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     texture_bindings[3].descriptorCount = 1u;
     texture_bindings[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    texture_bindings[4].binding = 4u;
+    texture_bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    texture_bindings[4].descriptorCount = 1u;
+    texture_bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     VkDescriptorSetLayoutCreateInfo set_layout{};
     set_layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    set_layout.bindingCount = 4u;
+    set_layout.bindingCount = 5u;
     set_layout.pBindings = texture_bindings;
     if (vkCreateDescriptorSetLayout(g_device, &set_layout, nullptr,
                                     &g_texture_set_layout) != VK_SUCCESS) {
         return false;
     }
-    VkDescriptorPoolSize pool_sizes[2]{};
+    VkDescriptorPoolSize pool_sizes[3]{};
     pool_sizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     /* One set per cached texture (and sampler, wrap): a game going through
      * many scenes holds thousands; reset_texture_cache when it is full. */
     pool_sizes[0].descriptorCount = 3u * 4096u;
     pool_sizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     pool_sizes[1].descriptorCount = 4096u;
+    pool_sizes[2].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    pool_sizes[2].descriptorCount = 4096u;
     VkDescriptorPoolCreateInfo pool{};
     pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool.maxSets = 4096u;
-    pool.poolSizeCount = 2u;
+    pool.poolSizeCount = 3u;
     pool.pPoolSizes = pool_sizes;
     if (vkCreateDescriptorPool(g_device, &pool, nullptr, &g_descriptor_pool) != VK_SUCCESS) {
         return false;
     }
+    /* Set 1: the acc2 buffer as an input attachment. */
+    VkDescriptorSetLayoutBinding acc2_binding{};
+    acc2_binding.binding = 0u;
+    acc2_binding.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+    acc2_binding.descriptorCount = 1u;
+    acc2_binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo acc2_layout{};
+    acc2_layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    acc2_layout.bindingCount = 1u;
+    acc2_layout.pBindings = &acc2_binding;
+    if (vkCreateDescriptorSetLayout(g_device, &acc2_layout, nullptr,
+                                    &g_acc2_set_layout) != VK_SUCCESS) {
+        return false;
+    }
+    VkDescriptorPoolSize acc2_pool_size{VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, 1u};
+    VkDescriptorPoolCreateInfo acc2_pool{};
+    acc2_pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    acc2_pool.maxSets = 1u;
+    acc2_pool.poolSizeCount = 1u;
+    acc2_pool.pPoolSizes = &acc2_pool_size;
+    if (vkCreateDescriptorPool(g_device, &acc2_pool, nullptr, &g_acc2_pool) != VK_SUCCESS) {
+        return false;
+    }
+    VkDescriptorSetAllocateInfo acc2_alloc{};
+    acc2_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    acc2_alloc.descriptorPool = g_acc2_pool;
+    acc2_alloc.descriptorSetCount = 1u;
+    acc2_alloc.pSetLayouts = &g_acc2_set_layout;
+    if (vkAllocateDescriptorSets(g_device, &acc2_alloc, &g_acc2_set) != VK_SUCCESS) {
+        return false;
+    }
+    VkDescriptorImageInfo acc2_image{VK_NULL_HANDLE, g_acc2_view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet acc2_write{};
+    acc2_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    acc2_write.dstSet = g_acc2_set;
+    acc2_write.descriptorCount = 1u;
+    acc2_write.descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+    acc2_write.pImageInfo = &acc2_image;
+    vkUpdateDescriptorSets(g_device, 1u, &acc2_write, 0u, nullptr);
     VkPushConstantRange push{};
     push.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     push.size = sizeof(TexturePush);
+    const VkDescriptorSetLayout set_layouts[2] = {g_texture_set_layout, g_acc2_set_layout};
     VkPipelineLayoutCreateInfo layout{};
     layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout.setLayoutCount = 1u;
-    layout.pSetLayouts = &g_texture_set_layout;
+    layout.setLayoutCount = 2u;
+    layout.pSetLayouts = set_layouts;
     layout.pushConstantRangeCount = 1u;
     layout.pPushConstantRanges = &push;
     if (vkCreatePipelineLayout(g_device, &layout, nullptr, &g_pipeline_layout) != VK_SUCCESS) {
@@ -1717,7 +1922,7 @@ bool create_render_pipeline()
     g_translucent_recipe.raster = raster;
     g_translucent_recipe.ms = ms;
     g_translucent_recipe.depth_state = depth_state;
-    g_translucent_recipe.blend_att = blend_att;
+    std::memcpy(g_translucent_recipe.blend_att, blend_atts, sizeof(blend_atts));
     g_translucent_recipe.blend = blend;
     g_translucent_recipe.pipe = pipe;
     g_vert_module = vert_module;
@@ -1725,22 +1930,22 @@ bool create_render_pipeline()
     g_modifier_frag_module = modifier_frag_module;
     const uint32_t src = PVR_BLEND_SRCALPHA;
     const uint32_t dst = PVR_BLEND_INVSRCALPHA;
-    ok = ok && create_translucent_pipeline(TranslucentVariant::test, src, dst,
+    ok = ok && create_translucent_pipeline(TranslucentVariant::test, src, dst, 0u,
                                            &g_translucent_pipeline);
     ok = ok && create_translucent_pipeline(TranslucentVariant::test_gequal,
-                                           src, dst,
+                                           src, dst, 0u,
                                            &g_translucent_gequal_pipeline);
     ok = ok && create_translucent_pipeline(
-        TranslucentVariant::write, src, dst,
+        TranslucentVariant::write, src, dst, 0u,
         &g_translucent_depth_write_pipeline);
     ok = ok && create_translucent_pipeline(
-        TranslucentVariant::write_gequal, src, dst,
+        TranslucentVariant::write_gequal, src, dst, 0u,
         &g_translucent_depth_write_gequal_pipeline);
     ok = ok && create_translucent_pipeline(
-        TranslucentVariant::no_test, src, dst,
+        TranslucentVariant::no_test, src, dst, 0u,
         &g_translucent_no_depth_test_pipeline);
     ok = ok && create_translucent_pipeline(
-        TranslucentVariant::modifier_depth, src, dst,
+        TranslucentVariant::modifier_depth, src, dst, 0u,
         &g_modifier_translucent_depth_pipeline);
     stages[1].module = frag_module;
 
@@ -1863,8 +2068,9 @@ bool create_draw_resources()
     g_offscreen_capture = offscreen_capture_requested();
     if ((!g_offscreen_capture && !create_swapchain()) ||
         (g_offscreen_capture && !create_offscreen_color_resources()) ||
-        !create_depth_resources() || !create_render_pipeline() ||
-        !create_translucent_modifier_buffer()) {
+        !create_depth_resources() || !create_acc2_resources() ||
+        !create_render_pipeline() ||
+        !create_translucent_modifier_buffer() || !create_fog_buffer()) {
         return false;
     }
     VkCommandPoolCreateInfo pool{};
@@ -1954,6 +2160,32 @@ bool upload_translucent_modifiers(
     }
     std::memcpy(mapped, modifiers.data(), static_cast<size_t>(bytes));
     vkUnmapMemory(g_device, g_translucent_modifier_memory);
+    return true;
+}
+
+bool upload_fog()
+{
+    const enj_host_pvr::FogState &state = enj_host_pvr::fog();
+    GpuFog fog{};
+    for (uint32_t i = 0u; i < 128u; i++) {
+        fog.table[i] = state.table[i];
+    }
+    const auto unpack = [](uint32_t rgb, float out[4]) {
+        out[0] = static_cast<float>((rgb >> 16u) & 0xffu) / 255.0f;
+        out[1] = static_cast<float>((rgb >> 8u) & 0xffu) / 255.0f;
+        out[2] = static_cast<float>(rgb & 0xffu) / 255.0f;
+        out[3] = 1.0f;
+    };
+    unpack(state.table_color, fog.table_color);
+    unpack(state.vertex_color, fog.vertex_color);
+    fog.scale = enj_host_pvr::fog_scale(state.density);
+    void *mapped = nullptr;
+    if (vkMapMemory(g_device, g_fog_memory, 0u, sizeof(fog), 0u, &mapped) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    std::memcpy(mapped, &fog, sizeof(fog));
+    vkUnmapMemory(g_device, g_fog_memory);
     return true;
 }
 
@@ -2051,6 +2283,10 @@ bool draw_frame(const FrameDrawData &frame)
         set_window_title("pc-enDjinn - translucent modifier upload failed");
         return false;
     }
+    if (!upload_fog()) {
+        set_window_title("pc-enDjinn - fog upload failed");
+        return false;
+    }
 
     g_frame_timing_pending.vertex_ns = timing_now_ns() - phase_ns;
     phase_ns = timing_now_ns();
@@ -2095,7 +2331,7 @@ bool draw_frame(const FrameDrawData &frame)
                              0u, nullptr, 0u, nullptr, 1u, &initialize);
         g_offscreen_color_initialized = true;
     }
-    VkClearValue clears[2]{};
+    VkClearValue clears[3]{}; // the frame, depth, acc2 (zero)
     clears[0].color.float32[0] = 0.0f;
     clears[0].color.float32[1] = 0.0f;
     clears[0].color.float32[2] = 0.0f;
@@ -2106,7 +2342,7 @@ bool draw_frame(const FrameDrawData &frame)
     pass.renderPass = g_render_pass;
     pass.framebuffer = g_framebuffers[image_index];
     pass.renderArea.extent = g_extent;
-    pass.clearValueCount = 2u;
+    pass.clearValueCount = 3u;
     pass.pClearValues = clears;
     vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
     VkClearAttachment content_clear{};
@@ -2124,7 +2360,40 @@ bool draw_frame(const FrameDrawData &frame)
         VkDeviceSize offset = 0u;
         vkCmdBindVertexBuffers(cmd, 0u, 1u, &g_vertex_buffer, &offset);
         uint32_t opaque_volume_first_vertex = UINT32_MAX;
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                g_pipeline_layout, 1u, 1u, &g_acc2_set, 0u,
+                                nullptr);
+        /* How the last translucent face used the acc2 buffer: a face that
+         * reads it after one that wrote it, or writes it after one that read
+         * it, waits for the other. */
+        uint32_t acc2_last = 0u;
         for (const DrawBatch &batch : frame.batches) {
+            const uint32_t acc2 = batch.list == PVR_LIST_TR_POLY &&
+                    !batch.modifier_receiver && !batch.modifier_volume
+                ? batch.acc2 & 3u
+                : 0u;
+            if (acc2 == (enj_host_pvr::acc2_dst | enj_host_pvr::acc2_src)) {
+                continue; /* the acc2 buffer onto itself: nothing, as on the PVR */
+            }
+            if (acc2 != 0u) {
+                if (acc2_last != 0u && acc2_last != acc2) {
+                    VkMemoryBarrier barrier{};
+                    barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+                    barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                    barrier.dstAccessMask = VK_ACCESS_INPUT_ATTACHMENT_READ_BIT |
+                        VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
+                        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                    vkCmdPipelineBarrier(
+                        cmd,
+                        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        VK_DEPENDENCY_BY_REGION_BIT, 1u, &barrier, 0u, nullptr,
+                        0u, nullptr);
+                }
+                acc2_last = acc2;
+            }
             const bool opaque_modifier_volume =
                 batch.modifier_volume && batch.list == PVR_LIST_OP_MOD;
             if (opaque_modifier_volume &&
@@ -2137,7 +2406,7 @@ bool draw_frame(const FrameDrawData &frame)
                     ? translucent_pipeline(
                           TranslucentVariant::no_test,
                           g_translucent_no_depth_test_pipeline,
-                          batch.blend_src, batch.blend_dst)
+                          batch.blend_src, batch.blend_dst, acc2)
                     : batch.alpha_cutout || batch.list == PVR_LIST_PT_POLY
                     ? g_punch_through_no_depth_test_pipeline
                     : g_opaque_no_depth_test_pipeline;
@@ -2164,7 +2433,10 @@ bool draw_frame(const FrameDrawData &frame)
                     TranslucentVariant::modifier_depth,
                     g_modifier_translucent_depth_pipeline, batch.blend_src,
                     batch.blend_dst);
-            } else if (batch.alpha_cutout || batch.list == PVR_LIST_PT_POLY) {
+            } else if ((batch.alpha_cutout && batch.list != PVR_LIST_TR_POLY) ||
+                       batch.list == PVR_LIST_PT_POLY) {
+                /* KOS's gen.alpha on a translucent face only lets its alpha
+                 * count (TSP UseAlpha): it blends, it is not cut out. */
                 const bool gequal = batch.depth_cmp == PVR_DEPTHCMP_GEQUAL;
                 pipeline = batch.depth_write
                     ? (gequal ? g_punch_through_gequal_pipeline
@@ -2183,7 +2455,7 @@ bool draw_frame(const FrameDrawData &frame)
                                     : g_translucent_depth_write_pipeline)
                           : (gequal ? g_translucent_gequal_pipeline
                                     : g_translucent_pipeline),
-                    batch.blend_src, batch.blend_dst);
+                    batch.blend_src, batch.blend_dst, acc2);
             } else if (!batch.depth_write) {
                 pipeline = batch.depth_cmp == PVR_DEPTHCMP_GEQUAL
                     ? g_opaque_no_depth_write_gequal_pipeline
@@ -2203,10 +2475,12 @@ bool draw_frame(const FrameDrawData &frame)
                                                    : PVR_TXRENV_MODULATEALPHA;
             push.modifier_count = static_cast<uint32_t>(
                 frame.translucent_modifiers.size());
+            push.fog_type = batch.fog_type;
             push.modifier_area = batch.modifier_receiver &&
                     batch.list == PVR_LIST_TR_POLY
                 ? (batch.modifier ? 2u : 1u)
                 : 0u;
+            push.acc2_source = acc2 == enj_host_pvr::acc2_src ? 1u : 0u;
             const auto draw = [&](VkPipeline selected, uint32_t first,
                                   uint32_t count) {
                 if (count == 0u) {
@@ -2763,20 +3037,6 @@ void pvr_list_finish(void) {}
 void pvr_wait_render_done(void) {}
 void pvr_set_pal_format(pvr_palfmt_t mode) {
     enj_host_pvr::palette_format(mode);
-}
-
-void pvr_fog_table_color(float a, float r, float g, float b)
-{
-    (void)a;
-    (void)r;
-    (void)g;
-    (void)b;
-}
-
-void pvr_fog_table_linear(float start, float end)
-{
-    (void)start;
-    (void)end;
 }
 
 void *pvr_dr_target(void)
