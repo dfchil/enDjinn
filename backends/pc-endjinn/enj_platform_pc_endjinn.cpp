@@ -84,14 +84,6 @@ void pvr_txr_load_ex(const void *src, pvr_ptr_t dst, uint32_t width,
   enj_host_pvr::texture_load_ex(src, dst, width, height, flags);
 }
 
-void pvr_fog_table_color(float a, float r, float g, float b) {
-  pc_endjinn::pvr_fog_table_color(a, r, g, b);
-}
-
-void pvr_fog_table_linear(float start, float end) {
-  pc_endjinn::pvr_fog_table_linear(start, end);
-}
-
 void *pvr_dr_target(void) { return pc_endjinn::pvr_dr_target(); }
 void pvr_dr_commit(void *ptr) { pc_endjinn::pvr_dr_commit(ptr); }
 

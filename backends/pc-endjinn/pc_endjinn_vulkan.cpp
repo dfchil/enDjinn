@@ -149,6 +149,8 @@ VkDeviceMemory g_vertex_memory = VK_NULL_HANDLE;
 size_t g_vertex_capacity = 0u;
 VkBuffer g_translucent_modifier_buffer = VK_NULL_HANDLE;
 VkDeviceMemory g_translucent_modifier_memory = VK_NULL_HANDLE;
+VkBuffer g_fog_buffer = VK_NULL_HANDLE;
+VkDeviceMemory g_fog_memory = VK_NULL_HANDLE;
 uint64_t g_presented_frames = 0u;
 bool g_translucent_autosort = true;
 bool g_fsaa_enabled = false;
@@ -169,7 +171,16 @@ struct TexturePush {
     uint32_t modifier_count;
     uint32_t modifier_area;
     uint32_t acc2_source; // 1: the blend's source is the acc2 buffer
-    uint32_t reserved1;
+    uint32_t fog_type;  // DrawBatch::fog_type, PVR_FOG_*
+};
+
+/* The PVR's fog registers for the shaders (std140, binding 4). */
+struct GpuFog {
+    uint32_t table[128];
+    float table_color[4];
+    float vertex_color[4];
+    float scale;
+    float reserved[3];
 };
 
 using pc_endjinn::DrawBatch;
@@ -499,41 +510,54 @@ bool create_readback_buffer(VkDeviceSize size, VkBuffer &buffer,
     return true;
 }
 
-bool create_translucent_modifier_buffer()
+/* A host-visible, coherent buffer the CPU rewrites between frames. */
+bool create_host_buffer(VkDeviceSize size, VkBufferUsageFlags usage,
+                        VkBuffer &buffer, VkDeviceMemory &memory)
 {
-    const VkDeviceSize size = static_cast<VkDeviceSize>(
-        enj_host_limits::translucent_modifier_triangles) *
-        sizeof(GpuModifierTriangle);
     VkBufferCreateInfo info{};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = size;
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(g_device, &info, nullptr,
-                       &g_translucent_modifier_buffer) != VK_SUCCESS) {
+    if (vkCreateBuffer(g_device, &info, nullptr, &buffer) != VK_SUCCESS) {
         return false;
     }
     VkMemoryRequirements req{};
-    vkGetBufferMemoryRequirements(g_device, g_translucent_modifier_buffer, &req);
+    vkGetBufferMemoryRequirements(g_device, buffer, &req);
     VkMemoryAllocateInfo alloc{};
     alloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     alloc.allocationSize = req.size;
     alloc.memoryTypeIndex = find_memory_type(
         req.memoryTypeBits,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-    if (vkAllocateMemory(g_device, &alloc, nullptr,
-                         &g_translucent_modifier_memory) != VK_SUCCESS ||
-        vkBindBufferMemory(g_device, g_translucent_modifier_buffer,
-                           g_translucent_modifier_memory, 0u) != VK_SUCCESS) {
-        if (g_translucent_modifier_memory != VK_NULL_HANDLE) {
-            vkFreeMemory(g_device, g_translucent_modifier_memory, nullptr);
-            g_translucent_modifier_memory = VK_NULL_HANDLE;
+    if (vkAllocateMemory(g_device, &alloc, nullptr, &memory) != VK_SUCCESS ||
+        vkBindBufferMemory(g_device, buffer, memory, 0u) != VK_SUCCESS) {
+        if (memory != VK_NULL_HANDLE) {
+            vkFreeMemory(g_device, memory, nullptr);
+            memory = VK_NULL_HANDLE;
         }
-        vkDestroyBuffer(g_device, g_translucent_modifier_buffer, nullptr);
-        g_translucent_modifier_buffer = VK_NULL_HANDLE;
+        vkDestroyBuffer(g_device, buffer, nullptr);
+        buffer = VK_NULL_HANDLE;
         return false;
     }
     return true;
+}
+
+bool create_translucent_modifier_buffer()
+{
+    return create_host_buffer(
+        static_cast<VkDeviceSize>(
+            enj_host_limits::translucent_modifier_triangles) *
+            sizeof(GpuModifierTriangle),
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, g_translucent_modifier_buffer,
+        g_translucent_modifier_memory);
+}
+
+bool create_fog_buffer()
+{
+    return create_host_buffer(sizeof(GpuFog),
+                              VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                              g_fog_buffer, g_fog_memory);
 }
 
 void load_screenshot_request_from_environment()
@@ -790,7 +814,7 @@ void write_texture_descriptor(const GpuTexture &texture)
         {index.sampler, index.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {g_palette_texture.sampler, g_palette_texture.view,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
-    VkWriteDescriptorSet writes[4]{};
+    VkWriteDescriptorSet writes[5]{};
     for (uint32_t i = 0u; i < 3u; i++) {
         writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[i].dstSet = texture.descriptor;
@@ -807,7 +831,14 @@ void write_texture_descriptor(const GpuTexture &texture)
     writes[3].descriptorCount = 1u;
     writes[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     writes[3].pBufferInfo = &modifier_buffer;
-    vkUpdateDescriptorSets(g_device, 4u, writes, 0u, nullptr);
+    VkDescriptorBufferInfo fog_buffer{g_fog_buffer, 0u, VK_WHOLE_SIZE};
+    writes[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[4].dstSet = texture.descriptor;
+    writes[4].dstBinding = 4u;
+    writes[4].descriptorCount = 1u;
+    writes[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[4].pBufferInfo = &fog_buffer;
+    vkUpdateDescriptorSets(g_device, 5u, writes, 0u, nullptr);
 }
 
 bool allocate_texture_descriptor(GpuTexture &texture)
@@ -986,6 +1017,14 @@ void destroy_frame_resources()
     if (g_translucent_modifier_memory != VK_NULL_HANDLE) {
         vkFreeMemory(g_device, g_translucent_modifier_memory, nullptr);
         g_translucent_modifier_memory = VK_NULL_HANDLE;
+    }
+    if (g_fog_buffer != VK_NULL_HANDLE) {
+        vkDestroyBuffer(g_device, g_fog_buffer, nullptr);
+        g_fog_buffer = VK_NULL_HANDLE;
+    }
+    if (g_fog_memory != VK_NULL_HANDLE) {
+        vkFreeMemory(g_device, g_fog_memory, nullptr);
+        g_fog_memory = VK_NULL_HANDLE;
     }
     if (g_vertex_buffer != VK_NULL_HANDLE) {
         vkDestroyBuffer(g_device, g_vertex_buffer, nullptr);
@@ -1703,7 +1742,7 @@ bool create_render_pipeline()
     blend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
     blend.attachmentCount = 2u;
     blend.pAttachments = blend_atts;
-    VkDescriptorSetLayoutBinding texture_bindings[4]{};
+    VkDescriptorSetLayoutBinding texture_bindings[5]{};
     for (uint32_t i = 0u; i < 3u; i++) {
         texture_bindings[i].binding = i;
         texture_bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -1714,25 +1753,31 @@ bool create_render_pipeline()
     texture_bindings[3].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     texture_bindings[3].descriptorCount = 1u;
     texture_bindings[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    texture_bindings[4].binding = 4u;
+    texture_bindings[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    texture_bindings[4].descriptorCount = 1u;
+    texture_bindings[4].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
     VkDescriptorSetLayoutCreateInfo set_layout{};
     set_layout.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    set_layout.bindingCount = 4u;
+    set_layout.bindingCount = 5u;
     set_layout.pBindings = texture_bindings;
     if (vkCreateDescriptorSetLayout(g_device, &set_layout, nullptr,
                                     &g_texture_set_layout) != VK_SUCCESS) {
         return false;
     }
-    VkDescriptorPoolSize pool_sizes[2]{};
+    VkDescriptorPoolSize pool_sizes[3]{};
     pool_sizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     /* One set per cached texture (and sampler, wrap): a game going through
      * many scenes holds thousands; reset_texture_cache when it is full. */
     pool_sizes[0].descriptorCount = 3u * 4096u;
     pool_sizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
     pool_sizes[1].descriptorCount = 4096u;
+    pool_sizes[2].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    pool_sizes[2].descriptorCount = 4096u;
     VkDescriptorPoolCreateInfo pool{};
     pool.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool.maxSets = 4096u;
-    pool.poolSizeCount = 2u;
+    pool.poolSizeCount = 3u;
     pool.pPoolSizes = pool_sizes;
     if (vkCreateDescriptorPool(g_device, &pool, nullptr, &g_descriptor_pool) != VK_SUCCESS) {
         return false;
@@ -2025,7 +2070,7 @@ bool create_draw_resources()
         (g_offscreen_capture && !create_offscreen_color_resources()) ||
         !create_depth_resources() || !create_acc2_resources() ||
         !create_render_pipeline() ||
-        !create_translucent_modifier_buffer()) {
+        !create_translucent_modifier_buffer() || !create_fog_buffer()) {
         return false;
     }
     VkCommandPoolCreateInfo pool{};
@@ -2115,6 +2160,32 @@ bool upload_translucent_modifiers(
     }
     std::memcpy(mapped, modifiers.data(), static_cast<size_t>(bytes));
     vkUnmapMemory(g_device, g_translucent_modifier_memory);
+    return true;
+}
+
+bool upload_fog()
+{
+    const enj_host_pvr::FogState &state = enj_host_pvr::fog();
+    GpuFog fog{};
+    for (uint32_t i = 0u; i < 128u; i++) {
+        fog.table[i] = state.table[i];
+    }
+    const auto unpack = [](uint32_t rgb, float out[4]) {
+        out[0] = static_cast<float>((rgb >> 16u) & 0xffu) / 255.0f;
+        out[1] = static_cast<float>((rgb >> 8u) & 0xffu) / 255.0f;
+        out[2] = static_cast<float>(rgb & 0xffu) / 255.0f;
+        out[3] = 1.0f;
+    };
+    unpack(state.table_color, fog.table_color);
+    unpack(state.vertex_color, fog.vertex_color);
+    fog.scale = enj_host_pvr::fog_scale(state.density);
+    void *mapped = nullptr;
+    if (vkMapMemory(g_device, g_fog_memory, 0u, sizeof(fog), 0u, &mapped) !=
+        VK_SUCCESS) {
+        return false;
+    }
+    std::memcpy(mapped, &fog, sizeof(fog));
+    vkUnmapMemory(g_device, g_fog_memory);
     return true;
 }
 
@@ -2210,6 +2281,10 @@ bool draw_frame(const FrameDrawData &frame)
     }
     if (!upload_translucent_modifiers(frame.translucent_modifiers)) {
         set_window_title("pc-enDjinn - translucent modifier upload failed");
+        return false;
+    }
+    if (!upload_fog()) {
+        set_window_title("pc-enDjinn - fog upload failed");
         return false;
     }
 
@@ -2397,6 +2472,7 @@ bool draw_frame(const FrameDrawData &frame)
                                                    : PVR_TXRENV_MODULATEALPHA;
             push.modifier_count = static_cast<uint32_t>(
                 frame.translucent_modifiers.size());
+            push.fog_type = batch.fog_type;
             push.modifier_area = batch.modifier_receiver &&
                     batch.list == PVR_LIST_TR_POLY
                 ? (batch.modifier ? 2u : 1u)
@@ -2958,20 +3034,6 @@ void pvr_list_finish(void) {}
 void pvr_wait_render_done(void) {}
 void pvr_set_pal_format(pvr_palfmt_t mode) {
     enj_host_pvr::palette_format(mode);
-}
-
-void pvr_fog_table_color(float a, float r, float g, float b)
-{
-    (void)a;
-    (void)r;
-    (void)g;
-    (void)b;
-}
-
-void pvr_fog_table_linear(float start, float end)
-{
-    (void)start;
-    (void)end;
 }
 
 void *pvr_dr_target(void)

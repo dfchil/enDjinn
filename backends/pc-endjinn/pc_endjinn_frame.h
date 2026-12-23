@@ -16,7 +16,8 @@ struct PcVertex {
      * interpolated with perspective, as the PVR does. */
     float position[4];
     float color[4];
-    float offset[4]; /* PVR offset colour, rgb (added when the batch has texture_offset_bit) */
+    float offset[4]; /* PVR offset colour: rgb added when the batch has
+                      * texture_offset_bit, alpha the vertex fog */
     float uv[2];
 };
 
@@ -53,6 +54,7 @@ struct DrawBatch {
     uint32_t blend_src;  // PVR_BLEND_*; applied to PVR_LIST_TR_POLY only
     uint32_t blend_dst;
     uint32_t acc2;       // enj_host_pvr::acc2_*; PVR_LIST_TR_POLY only
+    uint32_t fog_type;   // PVR_FOG_*
 };
 
 struct FrameDrawData {

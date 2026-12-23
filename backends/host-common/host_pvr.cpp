@@ -56,6 +56,7 @@ struct HeaderState {
   uint32_t blend_src{PVR_BLEND_SRCALPHA};
   uint32_t blend_dst{PVR_BLEND_INVSRCALPHA};
   uint32_t acc2{};
+  uint32_t fog_type{PVR_FOG_DISABLE};
 };
 
 alignas(32) std::array<uint8_t, 96> g_dr_packet{};
@@ -109,6 +110,7 @@ void copy_header_state(enj_host_pvr::QueuedPrimitive &primitive) {
   primitive.blend_src = g_header.blend_src;
   primitive.blend_dst = g_header.blend_dst;
   primitive.acc2 = g_header.acc2;
+  primitive.fog_type = g_header.fog_type;
   primitive.textured = g_header.textured;
   primitive.texture = g_header.texture;
   primitive.texture_format = g_header.format;
@@ -643,7 +645,11 @@ void dr_commit(void *ptr) {
   g_header.textured = (header->mode1 & 0x80000000u) != 0u;
   g_header.format = header->mode2;
   g_header.width = header->mode3 & 0xffffu;
-  g_header.height = header->mode3 >> 16u;
+  g_header.height =
+      (header->mode3 >> 16u) & PC_ENDJINN_PVR_HEADER_HEIGHT_MASK;
+  g_header.fog_type =
+      ((header->mode3 >> PC_ENDJINN_PVR_HEADER_FOG_SHIFT) & 3u) ^
+      PVR_FOG_DISABLE;
   g_header.filter = static_cast<pvr_filter_mode_t>(
       header->oargb & PC_ENDJINN_PVR_HEADER_FILTER_MASK);
   g_header.acc2 =

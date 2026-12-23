@@ -38,6 +38,7 @@ ENJ_HOST_COMMON_SRCS := \
 	$(ENJ_HOST_COMMON_DIR)/host_audio.cpp \
 	$(ENJ_HOST_COMMON_DIR)/host_fs.cpp \
 	$(ENJ_HOST_COMMON_DIR)/host_stubs.cpp \
+	$(ENJ_HOST_COMMON_DIR)/host_fog.cpp \
 	$(ENJ_HOST_COMMON_DIR)/host_pvr.cpp \
 	$(ENJ_HOST_COMMON_DIR)/host_translucent_sort.cpp
 ENJ_HOST_COMMON_HEADERS := $(wildcard $(ENJ_HOST_COMMON_DIR)/*.h)

@@ -30,6 +30,7 @@ PcVertex make_vertex(const vid_mode_t &video_mode, bool fsaa_enabled,
     vertex.offset[0] = static_cast<float>((oargb >> 16u) & 0xffu) / 255.0f;
     vertex.offset[1] = static_cast<float>((oargb >> 8u) & 0xffu) / 255.0f;
     vertex.offset[2] = static_cast<float>(oargb & 0xffu) / 255.0f;
+    vertex.offset[3] = static_cast<float>((oargb >> 24u) & 0xffu) / 255.0f;
     vertex.uv[0] = u;
     vertex.uv[1] = v;
     return vertex;
@@ -164,7 +165,8 @@ FrameDrawData build_frame_draw_data(const vid_mode_t &video_mode,
                 frame.batches.back().alpha_cutout == primitive->alpha_cutout &&
                 frame.batches.back().blend_src == primitive->blend_src &&
                 frame.batches.back().blend_dst == primitive->blend_dst &&
-                frame.batches.back().acc2 == primitive->acc2;
+                frame.batches.back().acc2 == primitive->acc2 &&
+                frame.batches.back().fog_type == primitive->fog_type;
             if (!same_batch) {
                 DrawBatch batch{};
                 batch.list = list;
@@ -189,6 +191,7 @@ FrameDrawData build_frame_draw_data(const vid_mode_t &video_mode,
                 batch.blend_src = primitive->blend_src;
                 batch.blend_dst = primitive->blend_dst;
                 batch.acc2 = primitive->acc2;
+                batch.fog_type = primitive->fog_type;
                 const uint32_t pixel_format =
                     (primitive->texture_format >> 27u) & 7u;
                 batch.palette_base = pixel_format == PVR_PIXEL_MODE_PAL_4BPP

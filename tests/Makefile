@@ -4,6 +4,7 @@ ROOT := ..
 TARGET := core_safety_test
 DEBUG_MENU_TARGET := debug_menu_test
 TEXTURE_TARGET := texture_shim_test
+FOG_TARGET := fog_test
 CPP_API_TARGET := public_api_cpp_test
 RESOURCE_TARGET := resource_safety_test
 TRANSLUCENT_SORT_TARGET := translucent_sort_test
@@ -20,19 +21,22 @@ SPLASH_PREVIEW_APP := $(CURDIR)/apps/splash_preview
 SPLASH_PREVIEW_BUILD := $(CURDIR)/build/splash-preview-pc
 SPLASH_PREVIEW := $(SPLASH_PREVIEW_BUILD)/splash_preview
 SPLASH_PREVIEW_FRAMES := $(CURDIR)/build/splash-preview-frames
+FOG_APP := $(CURDIR)/apps/fog
 PUBLIC_HEADERS := $(notdir $(wildcard $(ROOT)/include/enDjinn/*.h))
 CFLAGS := -std=gnu23 -Wall -Wextra -Werror \
 	-I$(ROOT)/backends/pc-endjinn/include -I$(ROOT)/include \
 	-DENJ_CBASEPATH=\"/tmp/\"
 
 check: public-headers $(CPP_API_TARGET) $(TARGET) $(DEBUG_MENU_TARGET) \
-		$(RESOURCE_TARGET) $(TEXTURE_TARGET) $(TRANSLUCENT_SORT_TARGET) \
+		$(RESOURCE_TARGET) $(TEXTURE_TARGET) $(FOG_TARGET) \
+		$(TRANSLUCENT_SORT_TARGET) \
 		$(WEB_FRAME_TARGET) $(RENDER_HOOKS_TARGET) $(RENDER_HOOKS_TARGET)_off
 	./$(CPP_API_TARGET)
 	./$(TARGET)
 	./$(DEBUG_MENU_TARGET)
 	./$(RESOURCE_TARGET)
 	./$(TEXTURE_TARGET)
+	./$(FOG_TARGET)
 	./$(TRANSLUCENT_SORT_TARGET)
 	./$(WEB_FRAME_TARGET)
 	./$(RENDER_HOOKS_TARGET)
@@ -65,6 +69,11 @@ $(RESOURCE_TARGET): resource_safety_test.c $(ROOT)/code/enj_texture.c
 	$(CC) $(CFLAGS) $^ -o $@
 
 $(TEXTURE_TARGET): texture_shim_test.cpp $(ROOT)/backends/host-common/host_pvr.cpp
+	$(CXX) -std=c++23 -Wall -Wextra -Werror \
+		-I$(ROOT)/backends/pc-endjinn/include $^ -o $@
+
+$(FOG_TARGET): fog_test.cpp $(ROOT)/backends/host-common/host_pvr.cpp \
+		$(ROOT)/backends/host-common/host_fog.cpp
 	$(CXX) -std=c++23 -Wall -Wextra -Werror \
 		-I$(ROOT)/backends/pc-endjinn/include $^ -o $@
 
@@ -113,6 +122,14 @@ modifier-volume-benchmark:
 		ENJ_HOST_BINDIR=$(MODIFIER_BENCH_BUILD) \
 		ENJ_HOST_TARGET=$(MODIFIER_BENCH_BINARY)
 	$(PYTHON) modifier_volume_benchmark.py $(MODIFIER_BENCH_BINARY)
+
+# Built in the app's own build/pc-endjinn, where the program finds its
+# shaders when run from the app's folder.
+fog-visual:
+	$(MAKE) -C $(FOG_APP) -f $(abspath $(ROOT)/base_link.mk) \
+		ENJ_TARGET=pc-endjinn
+	$(PYTHON) fog_visual_test.py \
+		--binary $(FOG_APP)/build/pc-endjinn/fog
 
 frame-pacing-hw:
 	$(MAKE) -C $(FRAME_PACING_APP) -f $(abspath $(ROOT)/base_link.mk) \

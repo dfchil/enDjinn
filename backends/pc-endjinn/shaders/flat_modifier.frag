@@ -28,9 +28,18 @@ layout(push_constant) uniform TextureState {
     uint texture_mode; /* env in bits 0-1, UV clamp 2-3, UV flip 4-5 (U = 2, V = 1) */
     uint modifier_count;
     uint modifier_area;
-    uint reserved0;
-    uint reserved1;
+    uint acc2_source; /* unused here: flat.frag only */
+    uint fog_type; /* PVR_FOG_* */
 } state;
+
+// The PVR's fog registers (host_pvr.h, FogState): the table packed four
+// entries to a uvec4, the colours, and FOG_DENSITY as a float.
+layout(std140, set = 0, binding = 4) uniform FogState {
+    uvec4 table[32];
+    vec4 table_color;
+    vec4 vertex_color;
+    float scale;
+} fog;
 
 int wrap_coord(int p, int size, bool clamped, bool flipped)
 {
@@ -175,6 +184,36 @@ bool area_one_at_receiver()
     return summary;
 }
 
+// The PVR's table fog at this pixel's 1/w (gl_FragCoord.w): the scaled 1/w
+// picks one of 128 segments by its exponent and top four mantissa bits, and
+// the fog runs from the entry's high byte to its low byte across it.
+float fog_table_value()
+{
+    float z = clamp(gl_FragCoord.w * fog.scale, 1.0, 255.9999);
+    float e = floor(log2(z));
+    float m = z * 16.0 / exp2(e) - 16.0;
+    uint index = min(127u, uint(e) * 16u + uint(floor(m)));
+    uint entry = fog.table[index >> 2u][index & 3u];
+    return mix(float(entry >> 8u), float(entry & 255u), m - floor(m)) / 255.0;
+}
+
+// The polygon's fog (gen.fog_type), after the texture and the offset colour.
+vec4 apply_fog(vec4 color)
+{
+    if (state.fog_type == 0u) { /* PVR_FOG_TABLE */
+        color.rgb = mix(color.rgb, fog.table_color.rgb, fog_table_value());
+    } else if (state.fog_type == 1u) {
+        /* PVR_FOG_VERTEX: the offset colour's alpha, where there is one. */
+        if ((state.texture_mode & 64u) != 0u) {
+            color.rgb = mix(color.rgb, fog.vertex_color.rgb, frag_offset.a);
+        }
+    } else if (state.fog_type == 3u) {
+        /* PVR_FOG_TABLE2: the fog colour, with the table's fog as alpha. */
+        color = vec4(fog.table_color.rgb, fog_table_value());
+    }
+    return color;
+}
+
 void main()
 {
     bool area_one = area_one_at_receiver();
@@ -182,5 +221,5 @@ void main()
         (state.modifier_area == 2u && !area_one)) {
         discard;
     }
-    out_color = add_offset(combine(texture_color(), frag_color));
+    out_color = apply_fog(add_offset(combine(texture_color(), frag_color)));
 }
