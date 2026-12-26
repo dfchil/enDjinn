@@ -23,7 +23,10 @@ static int pacing_dropped_now;    /* the running tick shows no new scene */
 /* The refresh clock: counted by a vblank handler, which also wakes the loop
  * waiting for a refresh. Added the first time a refresh-locked mode is set. */
 static volatile uint32_t pacing_vbl;
-static int pacing_vbl_handler = -1;
+/* Only whether the handler was added is kept: it is never removed, and KOS
+ * changed the handle from an int id to a pointer in December 2026, so
+ * storing it would tie this file to one side of that change. */
+static bool pacing_vbl_added;
 
 static void pacing_vblank(uint32_t code, void *data) {
   (void)code;
@@ -60,8 +63,9 @@ static void pacing_wait_refresh(uint32_t refresh) {
 
 void enj_pacing_set(enj_pacing_t mode) {
 #ifdef __DREAMCAST__
-  if (mode != ENJ_PACING_FREE && pacing_vbl_handler < 0) {
-    pacing_vbl_handler = vblank_handler_add(pacing_vblank, NULL);
+  if (mode != ENJ_PACING_FREE && !pacing_vbl_added) {
+    (void)vblank_handler_add(pacing_vblank, NULL);
+    pacing_vbl_added = true;
   }
 #endif
   pacing_mode = mode;
