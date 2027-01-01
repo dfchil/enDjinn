@@ -61,6 +61,15 @@ Demonstrates controller-state reading and interaction.
 <img style="height:220px" src="../docs/img/examples/enj_controls.png" alt="enj_controls example screen" />
 </div>
 
+## enj_controller
+
+Draws the [controller picture](../docs/textures.md#controller-picture) for
+each connected controller and lights what is pressed.
+
+<div>
+<img style="height:220px" src="../docs/img/examples/enj_controller.png" alt="enj_controller example screen" />
+</div>
+
 ## enj_modes
 
 Demonstrates the LIFO mode stack, activation callbacks, and transitions

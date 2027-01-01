@@ -20,6 +20,14 @@ $(ROMBASEPATH)/$(ROMBASETEXTUREDIR)/pal8_vq_tw/%.dt: ${ENJDIR}/assets/texture/pa
 	pvrtex -f PAL8BPP -c --max-color 256 -i $< -o $@
 endif
 
+ifneq ($(filter-out 0,$(strip $(ENJ_ADD_CONTROLLER_TEXTURE))),)
+# special case: add the picture of the Dreamcast controller, see <enDjinn/enj_controller_art.h>
+ENJ_TEXTURES += $(ROMBASEPATH)/$(ROMBASETEXTUREDIR)/pal8/controller256.dt
+$(ROMBASEPATH)/$(ROMBASETEXTUREDIR)/pal8/controller256.dt: ${ENJDIR}/assets/texture/pal8/controller256.png
+	@mkdir -p $(shell dirname $@)
+	pvrtex -f PAL8BPP --max-color 256 -i $< -o $@
+endif
+
 
 # notice the different settings for different texture formats based on directory names
 $(ROMBASEPATH)/$(ROMBASETEXTUREDIR)/pal4/%.dt: $(ENJ_TEXTURE_SRC_DIR)/pal4/%.png
