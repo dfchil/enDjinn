@@ -40,6 +40,7 @@ which compares it.
 | `ENJ_INJECT_QFONT` | Compiles in and initialises the [quick font](fonts.md#the-quick-font). |
 | `ENJ_DEBUG_MENU` | Compiles in the [debug menu](debug-menu.md), and turns on `ENJ_INJECT_QFONT`. |
 | `ENJ_ADD_LOGO_TEXTURE` | Adds enDjinn's logo textures to the generated assets. |
+| `ENJ_ADD_CONTROLLER_TEXTURE` | Adds the [controller picture](textures.md#controller-picture) to the generated assets. |
 | `ENJ_FSAA` | Passed as `-DENJ_FSAA=<value>`; `1` enables horizontal FSAA and sets `ENJ_XSCALE` to 2. |
 | `ENJ_FRAME_RATE` | Positive value: frame deadline in frames per second. See [frame pacing](modes.md#frame-pacing). |
 | `ENJ_RENDER_ITEM_HOOKS` | Calls the [render hooks](rendering.md#frame-hooks)' `item_begin` and `item_end` around each queued renderer. |

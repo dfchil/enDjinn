@@ -92,6 +92,9 @@ target, at the cost of executable size.
 
 `ENJ_ADD_LOGO_TEXTURE=1` adds enDjinn's logo as
 `texture/pal8_vq_tw/enDjinn512.dt` and `enDjinn256.dt`.
+`ENJ_ADD_CONTROLLER_TEXTURE=1` adds a picture of the Dreamcast controller as
+`texture/pal8/controller256.dt` (see
+[Textures](textures.md#controller-picture)).
 `ENJ_INJECT_QFONT=1` compiles the quick font into the executable (see
 [Fonts](fonts.md#the-quick-font)). The disc image's boot logo is
 `ENJ_IPLOGO` (default enDjinn's `assets/iplogo.mr`), regenerated with

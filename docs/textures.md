@@ -59,6 +59,32 @@ To switch the palette format during a running scene, use
 assets as `texture/pal8_vq_tw/enDjinn512.dt` and `enDjinn256.dt`. Several
 examples use it.
 
+## Controller picture
+
+`ENJ_ADD_CONTROLLER_TEXTURE=1` adds a picture of the Dreamcast controller as
+`texture/pal8/controller256.dt`, for help pages, tutorials and input tests. It
+takes 64 KiB of texture memory and 256 palette entries. Beside the controller
+the texture holds each button lit, the triggers, and the analog stick's hole
+and cap. `enj_controller_art` in `<enDjinn/enj_controller_art.h>` says where
+each piece lies in the texture and where it goes on the controller: draw
+`ENJ_CONTROLLER_BODY`, then the pieces that are pressed on top, in a
+translucent list with `PVR_FILTER_NEAREST` at one texel to a pixel. The
+[controller example](../examples/enj_controller/code/enj_controller.c) shows
+every port this way.
+
+`tools/controller/controller_art.py` draws the picture from
+`tools/controller/controller.svg` and writes the header. For another size, give
+the project its own texture and header instead of setting the variable:
+
+```sh
+python3 $ENJDIR/tools/controller/controller_art.py --size 84 \
+    --png assets/texture/pal8/controller.png --header include/controller_art.h
+```
+
+The controller's size is in texels, 40 to 480. The texture becomes the smallest
+power of two that holds it and its pieces; `ENJ_CONTROLLER_SIZE` and
+`ENJ_CONTROLLER_SHEET` in the header say what they became.
+
 ## Host backends
 
 pc-enDjinn and web-enDjinn decode the same files. Supported pixel formats,
